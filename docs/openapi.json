@@ -264,6 +264,142 @@
         }
       }
     },
+    "/exchanges/master-contract": {
+      "post": {
+        "tags": [
+          "OddsPapi - Exchanges, fixtures & odds"
+        ],
+        "summary": "Build MasterContract.csv: every contract listed on the exchanges",
+        "description": "Fetches every contract (one outcome of one market of one fixture on one exchange) from OddsPapi\nand saves them to `MasterContract.csv` (path: `MASTER_CONTRACT_PATH` in `.env`).\n\nOne row per OddsPapi odds id (`fixtureId:exchange:outcomeId:playerId`), with fixture info, the\nexchange's own fixture/market/outcome ids, market name/type/period/line, price, implied probability,\nbest back/lay with size, the full order book (JSON) and timestamps.\n\nCost: 1 `/fixtures` + 1 `/markets` call per sport, then 1 `/fixtures/odds` call per fixture that has\nprices (paced at ~8 req/s). About 1,000 soccer fixtures take ~2-3 minutes. Use `max_fixtures` to test.\n\nExample: `POST /exchanges/master-contract?exchanges=kalshi,polymarket&sport_ids=10&max_fixtures=20`",
+        "operationId": "build_master_contract_csv_exchanges_master_contract_post",
+        "parameters": [
+          {
+            "name": "exchanges",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated exchange slugs. Default: EXCHANGES from .env (kalshi,polymarket,polymarket.us,prophetx,limitless-ex)",
+              "examples": [
+                "kalshi,polymarket"
+              ],
+              "title": "Exchanges"
+            },
+            "description": "Comma-separated exchange slugs. Default: EXCHANGES from .env (kalshi,polymarket,polymarket.us,prophetx,limitless-ex)"
+          },
+          {
+            "name": "sport_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated OddsPapi sportIds. Default: SPORT_IDS from .env (10 soccer, 11 basketball, 14 NFL, 27 cricket)",
+              "examples": [
+                "10"
+              ],
+              "title": "Sport Ids"
+            },
+            "description": "Comma-separated OddsPapi sportIds. Default: SPORT_IDS from .env (10 soccer, 11 basketball, 14 NFL, 27 cricket)"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(all|upcoming|live)$",
+              "description": "all (upcoming + live) | upcoming | live. Finished/cancelled are always skipped",
+              "default": "all",
+              "title": "Status"
+            },
+            "description": "all (upcoming + live) | upcoming | live. Finished/cancelled are always skipped"
+          },
+          {
+            "name": "max_fixtures",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap fixtures per sport (for a quick test run)",
+              "title": "Max Fixtures"
+            },
+            "description": "Cap fixtures per sport (for a quick test run)"
+          },
+          {
+            "name": "replace_all",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "false: replace only the rows of these exchanges+sports and keep the rest of the file. true: rewrite the whole file",
+              "default": false,
+              "title": "Replace All"
+            },
+            "description": "false: replace only the rows of these exchanges+sports and keep the rest of the file. true: rewrite the whole file"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "OddsPapi - Exchanges, fixtures & odds"
+        ],
+        "summary": "Download MasterContract.csv",
+        "description": "Returns the last saved `MasterContract.csv`. Build it first with `POST /exchanges/master-contract`.\n\nColumns: `odds_id`, `exchange`, `fixture_id`, `sport_id`, `sport_name`, `tournament_id`, `tournament_name`, `category_name`, `season_name`, `start_time_utc`, `status_id`, `status_name`, `home`, `away`, `bookmaker_fixture_id`, `fixture_path`, `fixture_has_odds`, `stale_odds`, `suspended`, `market_id`, `market_type`, `market_name`, `period`, `handicap`, `player_prop`, `outcome_id`, `outcome_name`, `player_id`, `bookmaker_market_id`, `bookmaker_outcome_id`, `bookmaker_lay_outcome_id`, `active`, `market_active`, `main_line`, `price`, `implied_probability`, `price_american`, `price_fractional`, `limit`, `best_back_price`, `best_back_cents`, `best_back_size`, `best_lay_price`, `best_lay_cents`, `best_lay_size`, `back_levels`, `lay_levels`, `changed_at_utc`, `bookmaker_changed_at_utc`, `fetched_at_utc`",
+        "operationId": "download_master_contract_exchanges_master_contract_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/stats/soccer/competitions": {
       "get": {
         "tags": [

@@ -15,7 +15,9 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 
 ## How to run / check things
 - Run: `run project.bat` → http://localhost:8000/docs. Restart after any `.env` change (`--reload` ignores `.env`).
-- Unit tests: `.venv\Scripts\python -m pytest -q` (19 tests, vendors mocked; all pass as of 2026-11-17).
+- Unit tests: `.venv\Scripts\python -m pytest -q` (25 tests, vendors mocked; all pass as of 2026-11-28).
+- WebSocket continuity: `python -m scripts.ws_monitor --seconds 600 --every 30` (vendor side) and
+  `python -m scripts.live_client` against a server running with `BACKGROUND_JOBS_ENABLED=true` (frontend side).
 - Live vendor check: `.venv\Scripts\python -m scripts.test_apis [--skip-ws] [--ws-seconds 30]`.
 - Regenerate docs: `python -m scripts.export_openapi` (→ `docs/openapi.json`),
   `python -m scripts.export_endpoints_csv` (→ `docs/api_endpoints.csv`; calls real APIs and **runs
@@ -36,7 +38,7 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 | `SPORTSDATAIO_API_KEY` | **Missing**. All `/stats/*` and `/vendors/sportsdataio/*` return 503 |
 | `BACKGROUND_JOBS_ENABLED` | `false` (user wanted on-demand only). `true` also starts the WebSocket |
 | OddsPapi REST | Verified with live data: sports, bookmakers, tournaments, fixtures, live/today, odds, mapping |
-| OddsPapi WebSocket | Logs in with filters; **drops with 4002 backpressure** (see issue 1) |
+| OddsPapi WebSocket | Continuous as of 2026-11-28 (10 min soak, 0 disconnects); headroom is thin (see issue 1) |
 | Cricket | OddsPapi `sportId = 27` (64 fixtures on exchanges). Not in `SPORT_IDS` yet |
 | Lifecycle | Verified live: SCHEDULED → ACTIVE and → FINISHED transitions happen |
 
@@ -65,9 +67,30 @@ Verified facts (live):
 - WS `login_ok` echoes the accepted filters and `resume.resumeWindowMs = 60000`.
 - REST latency from here: about 170–500 ms for most calls, about 1 s for big fixture lists.
 
+### 2026-11-28: session 2 (review only, no code changes)
+- Re-checked the project: 19/19 tests pass; server boots; `/health`, `/exchanges/sports`,
+  `/exchanges/kalshi/fixtures?sport_id=10` return live data (~1 s). OddsPapi trial ends ~2026-12-01.
+- **MasterContract.csv**: `POST /exchanges/master-contract` (`app/services/master_contract.py`) builds one row
+  per contract (odds id) with fixture, exchange-native ids, market names (from `/markets`, cached per sport),
+  price, best back/lay, order book. `GET` downloads it. Full run verified: 2,741 fixtures, 272k rows, 250 MB,
+  5.7 min, 0 errors. No bulk odds endpoint exists (`/fixtures/odds/main` = main lines only), so it is
+  1 odds call per fixture.
+- **Memory-leak fixes**: `LatencyTracker._pending` was an unbounded list (only drained by a background job,
+  which is off) → bounded deque. `LiveHub.latest` kept one odds snapshot per fixture forever → LRU cap
+  2000, and dropped on FINISHED/CANCELLED. `/vendors/*` passthrough created one latency key per distinct
+  path → keyed by first segment. WS `snapshot_required` resync task was unreferenced and could overlap
+  → one tracked task. MasterContract build streams to disk (memory flat at ~140 MB across 5 builds).
+- **WebSocket re-tested** (new `scripts/ws_monitor.py`, `scripts/live_client.py`): same filters as before,
+  ~1,700 msg/s, ~3.5 MB/s JSON. 10 min: 1.03 M messages, 0 disconnects, longest silence 0.8 s. Full backend
+  (jobs on) + `/ws/live` client 3 min: 296k odds delivered, longest silence 0.8 s, ws:odds delay flat.
+  No 4002 this time, but delay p95 spiked to ~2 s once (min 6-7) = consumer briefly behind. Local clock is
+  ~150 ms behind OddsPapi, so delays read negative; watch for a rising trend, not the absolute value.
+- Tests: 25 (added `test_master_contract.py`, `test_memory_bounds.py`). Async tests use `asyncio.run`
+  (no pytest-asyncio installed).
+
 ## Known issues / open problems (priority order)
 
-1. **WebSocket 4002 backpressure.** Even with filters, the `odds` channel sends about 450 frames/s (about 1 MB/s JSON)
+1. **WebSocket 4002 backpressure** (not reproduced on 2026-11-28 in 10 min, but little headroom). Even with filters, the `odds` channel sends about 450 frames/s (about 1 MB/s JSON)
    for Polymarket/Kalshi order books. The connection drops after about 20–30 s, reconnects, and odds arrive about 10 s late.
    Options: (a) `receiveType: "zstd"` (5–6× smaller; decode each binary frame with `zstandard` dictless decompress;
    check `login_ok.receiveType` because the server may downgrade). My test script hung, so this is unverified.

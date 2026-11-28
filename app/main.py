@@ -46,9 +46,15 @@ def build_stream(state: AppState) -> OddsPapiStream:
                     fx.home_score, fx.away_score = home, away
             await session.commit()
 
+    resync: dict[str, asyncio.Task | None] = {"task": None}
+
     async def on_snapshot_required(channels: list[str]) -> None:
+        running = resync["task"]
+        if running and not running.done():
+            log.info("snapshot required for %s -> resync already running, skipped", channels)
+            return
         log.info("snapshot required for %s -> REST resync", channels)
-        asyncio.create_task(jobs.sync_fixtures(state.session_factory, state.oddspapi, s, state.hub))
+        resync["task"] = asyncio.create_task(jobs.sync_fixtures(state.session_factory, state.oddspapi, s, state.hub))
 
     return OddsPapiStream(s.oddspapi_ws_url, s.oddspapi_api_key, s.ws_channel_list, state.tracker, state.hub,
                           filters=s.ws_filters, on_fixture_update=on_fixture_update, on_snapshot_required=on_snapshot_required)

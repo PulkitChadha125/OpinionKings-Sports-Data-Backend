@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     activation_interval_sec: int = 300
     activation_window_hours: int = 24
     sync_horizon_days: int = 3
+    master_contract_path: str = "MasterContract.csv"
 
     @property
     def exchange_list(self) -> list[str]:

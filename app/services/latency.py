@@ -19,7 +19,9 @@ def percentile(values: list[float], pct: float) -> float:
 class LatencyTracker:
     def __init__(self, window: int = 5000):
         self._window: dict[tuple[str, str], deque] = defaultdict(lambda: deque(maxlen=window))
-        self._pending: dict[tuple[str, str], list[float]] = defaultdict(list)
+        # Bounded: drained every 60 s by flush_latency, but that job only runs when
+        # BACKGROUND_JOBS_ENABLED=true. An unbounded list grew forever otherwise.
+        self._pending: dict[tuple[str, str], deque] = defaultdict(lambda: deque(maxlen=window))
         self._errors: dict[tuple[str, str], int] = defaultdict(int)
         self._pending_errors: dict[tuple[str, str], int] = defaultdict(int)
         self.last_seen: dict[str, float] = {}  # "provider:kind" -> unix time
@@ -61,7 +63,7 @@ class LatencyTracker:
         keys = set(self._pending) | set(self._pending_errors)
         rows = []
         for provider, kind in keys:
-            vals = self._pending.get((provider, kind), [])
+            vals = list(self._pending.get((provider, kind), ()))
             errs = self._pending_errors.get((provider, kind), 0)
             if not vals and not errs:
                 continue

@@ -6,11 +6,14 @@ users can pick an exchange from a dropdown and fetch its data.
 """
 
 from enum import Enum
+from pathlib import Path as FsPath
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi.responses import FileResponse
 
 from app.api.deps import get_ctx, provider_http_error
 from app.providers.base import ProviderError
+from app.services.master_contract import COLUMNS, MasterContractBusy, build_master_contract
 from app.services.normalize import as_list, parse_oddspapi_fixture
 from app.state import AppState
 from app.api import tags
@@ -122,3 +125,64 @@ async def exchange_mapping(
         return await ctx.oddspapi.fixtures_mapping(exchange.value, [f.strip() for f in fixture_ids.split(",")])
     except ProviderError as exc:
         raise provider_http_error(exc)
+
+
+def _csv_list(value: str | None) -> list[str]:
+    return [v.strip() for v in (value or "").split(",") if v.strip()]
+
+
+@router.post("/master-contract", summary="Build MasterContract.csv: every contract listed on the exchanges")
+async def build_master_contract_csv(
+    exchanges: str | None = Query(None, description="Comma-separated exchange slugs. Default: EXCHANGES from .env "
+                                                    "(kalshi,polymarket,polymarket.us,prophetx,limitless-ex)",
+                                  examples=["kalshi,polymarket"]),
+    sport_ids: str | None = Query(None, description="Comma-separated OddsPapi sportIds. Default: SPORT_IDS from .env "
+                                                    "(10 soccer, 11 basketball, 14 NFL, 27 cricket)",
+                                  examples=["10"]),
+    status: str = Query("all", pattern="^(all|upcoming|live)$",
+                        description="all (upcoming + live) | upcoming | live. Finished/cancelled are always skipped"),
+    max_fixtures: int | None = Query(None, ge=1, description="Cap fixtures per sport (for a quick test run)"),
+    replace_all: bool = Query(False, description="false: replace only the rows of these exchanges+sports and keep "
+                                                 "the rest of the file. true: rewrite the whole file"),
+    ctx: AppState = Depends(get_ctx),
+):
+    """Fetches every contract (one outcome of one market of one fixture on one exchange) from OddsPapi
+    and saves them to `MasterContract.csv` (path: `MASTER_CONTRACT_PATH` in `.env`).
+
+    One row per OddsPapi odds id (`fixtureId:exchange:outcomeId:playerId`), with fixture info, the
+    exchange's own fixture/market/outcome ids, market name/type/period/line, price, implied probability,
+    best back/lay with size, the full order book (JSON) and timestamps.
+
+    Cost: 1 `/fixtures` + 1 `/markets` call per sport, then 1 `/fixtures/odds` call per fixture that has
+    prices (paced at ~8 req/s). About 1,000 soccer fixtures take ~2-3 minutes. Use `max_fixtures` to test.
+
+    Example: `POST /exchanges/master-contract?exchanges=kalshi,polymarket&sport_ids=10&max_fixtures=20`
+    """
+    ex = _csv_list(exchanges) or ctx.settings.exchange_list
+    valid = {e.value for e in Exchange}
+    bad = [e for e in ex if e not in valid]
+    if bad:
+        raise HTTPException(422, detail=f"Unknown exchange(s): {bad}. Valid: {sorted(valid)}")
+    try:
+        sports = [int(s) for s in _csv_list(sport_ids)] or ctx.settings.sport_id_list
+    except ValueError:
+        raise HTTPException(422, detail="sport_ids must be comma-separated integers")
+    try:
+        return await build_master_contract(ctx.oddspapi, FsPath(ctx.settings.master_contract_path), ex, sports,
+                                           status=status, max_fixtures=max_fixtures, replace_all=replace_all)
+    except MasterContractBusy as exc:
+        raise HTTPException(409, detail=str(exc))
+    except PermissionError:
+        raise HTTPException(423, detail="MasterContract.csv is locked (open in Excel?). Close it and retry.")
+    except ProviderError as exc:
+        raise provider_http_error(exc)
+
+
+@router.get("/master-contract", summary="Download MasterContract.csv",
+            description="Returns the last saved `MasterContract.csv`. Build it first with "
+                        "`POST /exchanges/master-contract`.\n\nColumns: " +", ".join(f"`{c}`" for c in COLUMNS))
+async def download_master_contract(ctx: AppState = Depends(get_ctx)):
+    path = FsPath(ctx.settings.master_contract_path)
+    if not path.exists():
+        raise HTTPException(404, detail="MasterContract.csv not built yet. Call POST /exchanges/master-contract")
+    return FileResponse(path, media_type="text/csv", filename="MasterContract.csv")

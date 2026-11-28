@@ -56,6 +56,26 @@ uvicorn app.main:app --reload
 `test apis.bat` runs the unit tests and the live vendor test. The live test saves raw responses to `samples/` and a
 report to `reports/` (both gitignored).
 
+**WebSocket continuity (is the price feed continuous?)**
+
+```bat
+:: 1. Vendor side: OddsPapi -> our consumer. Prints msg/s, longest silence, delay and disconnects; ends PASS/FAIL
+.venv\Scripts\python -m scripts.ws_monitor --seconds 600 --every 30
+.venv\Scripts\python -m scripts.ws_monitor --channels odds --bookmakers kalshi --sport-ids 10   :: narrower
+.venv\Scripts\python -m scripts.ws_monitor --active-fixtures 50                              :: only 50 matches
+
+:: 2. Frontend side: start the server with the stream on, then connect to /ws/live like the frontend
+set "BACKGROUND_JOBS_ENABLED=true"
+.venv\Scripts\python -m uvicorn app.main:app --port 8000
+.venv\Scripts\python -m scripts.live_client --seconds 180 --every 15
+.venv\Scripts\python -m scripts.live_client --fixture-id id1000077268380666                   :: one match
+```
+
+PASS means no disconnects and no silence longer than 15 s (`--max-gap`). In the delay column, a constant
+offset is clock skew between this PC and OddsPapi. A delay that keeps rising means we are falling behind.
+`GET /health` shows the live connection status and message counts. `GET /metrics/latency` shows the
+`ws:odds` delay.
+
 **Endpoint reference:** [`docs/api_endpoints.csv`](docs/api_endpoints.csv) lists every endpoint with its parameters,
 a ready-to-paste `curl` command and a real example response. Opens in Excel.
 
@@ -93,6 +113,40 @@ curl "http://localhost:8000/exchanges/kalshi/fixtures?sport_id=27&status=upcomin
 curl "http://localhost:8000/exchanges/kalshi/fixtures/FIXTURE_ID/odds"
 curl "http://localhost:8000/exchanges/kalshi/mapping?fixture_ids=FIXTURE_ID"
 curl "http://localhost:8000/vendors/oddspapi/fixtures/today?sportId=10"                    # sportId is required
+```
+
+### MasterContract.csv (every contract on the exchanges)
+
+| Request | What it does |
+|---|---|
+| `POST /exchanges/master-contract` | Fetches every contract from OddsPapi and saves `MasterContract.csv` |
+| `GET /exchanges/master-contract` | Downloads the saved CSV |
+
+A contract is one outcome of one market of one match on one exchange, e.g. Kalshi
+`KXTFF1LIGTOTAL-26NOV28BANBAT-3:yes` = "Over 2.5 goals, Bandirmaspor vs Batman Petrolspor". Primary key
+`odds_id` = `fixtureId:exchange:outcomeId:playerId`.
+
+Query parameters (all optional): `exchanges` (default `EXCHANGES`), `sport_ids` (default `SPORT_IDS`),
+`status` (`all` / `upcoming` / `live`; finished matches are always skipped), `max_fixtures` (per sport, for
+quick tests), `replace_all` (default `false`: only the rows for the requested exchanges and sports are
+replaced, other rows in the file are kept).
+
+Columns: match details (sport, tournament, start time, status, home and away teams), the exchange's own
+ids (`bookmaker_fixture_id`, `bookmaker_market_id`, `bookmaker_outcome_id`, `bookmaker_lay_outcome_id`,
+`fixture_path`), the market (`market_type`, `market_name`, `period`, `handicap`, `outcome_name`,
+`player_id`), prices (`price`, `implied_probability`, best back and lay price, cents and size, the full
+order book as JSON in `back_levels` and `lay_levels`) and timestamps.
+
+Measured 2026-11-28 (all 5 exchanges, soccer + basketball + NFL): 2,741 fixtures → **272k contracts,
+about 250 MB, 5.7 minutes**, peak server memory about 190 MB (rows are written to disk as they arrive).
+One `/fixtures/odds` call per fixture, paced at about 8 requests per second. The file is gitignored. If
+it is open in Excel, the save fails with 423. Excel also shows long Polymarket token ids in scientific
+notation, so import them as text.
+
+```bash
+curl -X POST "http://localhost:8000/exchanges/master-contract?exchanges=kalshi&sport_ids=10&max_fixtures=20"
+curl -X POST "http://localhost:8000/exchanges/master-contract"                  # everything
+curl -o MasterContract.csv "http://localhost:8000/exchanges/master-contract"
 ```
 
 ### OddsPapi payload notes (verified 2026-11-17)

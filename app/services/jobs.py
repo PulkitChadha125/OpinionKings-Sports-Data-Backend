@@ -34,6 +34,8 @@ def set_state(session: AsyncSession, fx: Fixture, new: Lifecycle, reason: str, h
     if hub and fx.oddspapi_id:
         hub.publish(f"fixture:{fx.oddspapi_id}", {"type": "lifecycle", "fixtureId": fx.oddspapi_id,
                                                  "from": old, "to": new.value, "reason": reason})
+        if new in (Lifecycle.FINISHED, Lifecycle.CANCELLED):
+            hub.forget(f"fixture:{fx.oddspapi_id}")  # no snapshot needed for a closed market
 
 
 async def upsert_fixture(session: AsyncSession, parsed: dict, settings: Settings,

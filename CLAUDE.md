@@ -15,7 +15,9 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 
 ## How to run / check things
 - Run: `run project.bat` → http://localhost:8000/docs. Restart after any `.env` change (`--reload` ignores `.env`).
-- Unit tests: `.venv\Scripts\python -m pytest -q` (25 tests, vendors mocked; all pass as of 2026-11-28).
+- Unit tests: `.venv\Scripts\python -m pytest -q` (36 tests, vendors mocked; all pass as of 2026-12-07).
+- One contract live vs Kalshi: `python -m scripts.contract_watch --fixture <Kalshi event ticker> [--ticker ...] [--history]`
+  against a running server (background jobs not needed).
 - WebSocket continuity: `python -m scripts.ws_monitor --seconds 600 --every 30` (vendor side) and
   `python -m scripts.live_client` against a server running with `BACKGROUND_JOBS_ENABLED=true` (frontend side).
 - Live vendor check: `.venv\Scripts\python -m scripts.test_apis [--skip-ws] [--ws-seconds 30]`.
@@ -88,6 +90,42 @@ Verified facts (live):
 - Tests: 25 (added `test_master_contract.py`, `test_memory_bounds.py`). Async tests use `asyncio.run`
   (no pytest-asyncio installed).
 
+### 2026-12-01: session 3 (review + test plan, no code changes)
+- 25/25 tests pass. Server boots; `/health`, `/exchanges/sports`, `/exchanges/kalshi/fixtures?sport_id=10`,
+  `/fixtures` return 200 with live data (0.2–1 s). `/stats/*` still 503 (no SportsDataIO key).
+- OddsPapi key still worked on 2026-12-01, which is the expected trial end date. Expect 401/403 soon.
+- `master_contract.build_master_contract` now logs one INFO line at the end with the time taken, rows and errors
+  (the user wanted the duration visible in the server log, not only in the `duration_sec` response field).
+
+### 2026-12-07: session 4 (MasterContract refresh, Kalshi matching, full OddsPapi API in our backend)
+- OddsPapi key still works (trial nominally ended ~12-01). MasterContract.csv rebuilt: 127,332 contracts,
+  2,283 fixtures, 118 MB, 5 min 17 s, 0 errors.
+- **Kalshi cross-check (verified live, needs the user's VPN; Kalshi is blocked from their network):**
+  OddsPapi `bookmakers.kalshi.bookmakerFixtureId` = Kalshi event ticker; `bookmakerOutcomeId` minus `:yes` = Kalshi
+  market ticker; best back `cents` = Kalshi `yes_ask_dollars`; best lay `cents` = `no_ask` = 1 - `yes_bid`. Prices
+  matched exactly or within 1¢ (fetch timing). Scores matched Kalshi `/live_data` exactly. Kalshi milestone
+  `source_ids.source_2_id` = OddsPapi `externalProviders.opticoddsId`; Kalshi basketball `genius_fixture_id` =
+  OddsPapi `betgeniusId`. Kalshi now returns prices only as `*_dollars` strings.
+- **New (user wants to use only our backend, never OddsPapi directly):**
+  - `/oddspapi/*`: all 32 OddsPapi REST endpoints mirrored one-to-one (`app/api/oddspapi_catalog.py`), vendor
+    parameter names via aliases, media endpoints return a redirect.
+  - `/contracts/*` (`app/api/contracts.py`, `app/services/contracts.py`): lookup by Kalshi ticker (reverse mapping
+    via `/fixtures/mapping?bookmakerFixtureIds=`), live snapshot with `yes_bid`/`yes_ask`, score, history
+    (flattened `/fixtures/odds/historical` + `/clv`).
+  - `WS /ws/contract` (`app/api/live.py`, `app/services/contract_stream.py`): one OddsPapi WebSocket per
+    (fixture, exchange) with `fixtureIds` + `bookmakers` login filters, shared by clients, closed when the last
+    leaves, capped by `CONTRACT_WS_MAX_UPSTREAMS` (5; OddsPapi allows 8 WS per key). Order: subscribe upstream,
+    then REST snapshot, optional history, then live. Channels: fixtures, scores, clocks, odds, bookmakers.
+  - `scripts/contract_watch.py` terminal client. `Exchange` enum gained `4casters`, `overtime.io`.
+  - `export_endpoints_csv` now skips POST/GET master-contract (it used to run a full rebuild) and has examples
+    for every new endpoint.
+- **Vendor facts found:** history rows have price/limit/active only (no depth, so no historical bid); "clv" is the
+  price at kick-off, not the latest; a live contract has 10k-17k history rows (~2.5 MB). Not on our trial key
+  (403 `channel_not_allowed`): parlay, sgp, futures odds/clv/historical. `fixtures/settlement` 502 from OddsPapi,
+  `futures/settlement` 422, `periods` 404. `/fixtures` drops finished matches, so past matches can't be listed:
+  keep them in our DB. Spread/total Kalshi event tickers don't reverse-map; use the `GAME` ticker.
+- Live test: `/ws/contract` odds arrive 150-250 ms after OddsPapi's `ts`, clocks ~150 ms.
+
 ## Known issues / open problems (priority order)
 
 1. **WebSocket 4002 backpressure** (not reproduced on 2026-11-28 in 10 min, but little headroom). Even with filters, the `odds` channel sends about 450 frames/s (about 1 MB/s JSON)
@@ -106,7 +144,11 @@ Verified facts (live):
 5. Old rows in `sportdata.db` may still say "TBD" from before the normalizer fix (sync updates them over time). Deleting
    `sportdata.db` is safe; it is recreated on startup.
 
+6. `/contracts` and `/ws/contract` only cover what OddsPapi still lists; once a match drops out of `/fixtures`,
+   lookup by ticker and `/score` return 404. Settlement is not available on the trial (see session 4).
+
 ## Next steps (suggested)
+- [ ] Automated score/price checker vs Kalshi (`/live_data`, `/events`) logging mismatches and lag to `reports/`.
 - [ ] Fix issue 2 (fast activation from the fixtures payload).
 - [ ] Fix issue 1 (zstd or processing queue), then turn `BACKGROUND_JOBS_ENABLED=true` back on.
 - [ ] Add cricket: `SPORT_IDS=10,11,14,27`.

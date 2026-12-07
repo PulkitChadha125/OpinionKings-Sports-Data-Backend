@@ -37,14 +37,15 @@ class BaseHTTPProvider:
     def _auth_headers(self) -> dict[str, str]:
         raise NotImplementedError
 
-    async def _get(self, url: str, params: dict[str, Any] | None = None, kind: str = "rest") -> Any:
+    async def _get(self, url: str, params: dict[str, Any] | None = None, kind: str = "rest",
+                   timeout: float = 20) -> Any:
         if not self.configured:
             raise MissingCredentials(self.name)
         clean = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
         for attempt in range(self.max_retries + 1):
             started = time.perf_counter()
             try:
-                resp = await self.client.get(url, params=clean, headers=self._auth_headers(), timeout=20)
+                resp = await self.client.get(url, params=clean, headers=self._auth_headers(), timeout=timeout)
             except httpx.HTTPError as exc:
                 self.tracker.record(self.name, kind, None, ok=False)
                 if attempt < self.max_retries:
@@ -62,6 +63,8 @@ class BaseHTTPProvider:
                 raise ProviderError(self.name, resp.status_code, resp.text[:500], str(resp.request.url))
 
             self.tracker.record(self.name, kind, elapsed_ms)
+            if resp.is_redirect:  # e.g. OddsPapi media endpoints answer 302 -> image URL
+                return {"redirect": resp.headers.get("location")}
             if not resp.content:
                 return None
             try:

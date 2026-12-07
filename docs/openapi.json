@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpinionKings Sports Data Backend",
-    "description": "\nSports data and prediction-market backend for **OpinionKings**. It uses two vendors; each has its own\nsection below, followed by the endpoints for our own data.\n\n---\n\n## 1. OddsPapi: prediction-market exchanges\nBase URL `https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`, 14-day B2B trial.\nProvides fixtures, live status, scores, **odds with order-book depth**, and each exchange's own id for a match.\nExchanges: `kalshi`, `polymarket`, `polymarket.us`, `prophetx`, `limitless-ex` (also on the trial:\n`betfair-ex`, `matchbook`, `4casters`, `overtime.io`, `draftkings-predictions`).\nSport ids: 10 soccer, 11 basketball, 14 American football, **27 cricket**.\n\n1. `GET /exchanges/sports`: every sport and its id.\n2. `GET /exchanges/kalshi/fixtures?sport_id=10&status=upcoming`: matches listed on Kalshi.\n3. `GET /exchanges/kalshi/fixtures/{fixture_id}/odds`: live prices for one match.\n4. `GET /exchanges/kalshi/mapping?fixture_ids={fixture_id}`: Kalshi's own ticker for that match.\n5. `GET /vendors/oddspapi/{path}`: any other OddsPapi endpoint, untouched.\n\n## 2. SportsDataIO: scores and stats\nBase URL `https://api.sportsdata.io`, key `SPORTSDATAIO_API_KEY` (**not configured yet**; the endpoints return 503).\nProvides schedules, live and final scores, box scores, lineups and injuries. The free trial covers soccer for\nUEFA Champions League (competition 3) only, plus NBA/MLB/NHL.\n\n1. `GET /stats/soccer/games?competition=3&day=YYYY-MM-DD`\n2. `GET /stats/soccer/box-scores?day=YYYY-MM-DD`\n3. `GET /stats/nba/games?day=YYYY-MM-DD`\n4. `GET /vendors/sportsdataio/{path}`: any other SportsDataIO endpoint, untouched.\n\n## 3. Our backend\n* `GET /fixtures?lifecycle=ACTIVE`: matches whose markets were activated (24 h before start).\n* `WS /ws/live?fixture_id=...`: real-time scores, odds and lifecycle updates.\n* `POST /admin/*`: run the background jobs by hand.\n",
+    "description": "\nSports data and prediction-market backend for **OpinionKings**. It uses two vendors; each has its own\nsection below, followed by the endpoints for our own data.\n\n---\n\n## 1. OddsPapi: prediction-market exchanges\nBase URL `https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`, 14-day B2B trial.\nProvides fixtures, live status, scores, **odds with order-book depth**, and each exchange's own id for a match.\nExchanges: `kalshi`, `polymarket`, `polymarket.us`, `prophetx`, `limitless-ex` (also on the trial:\n`betfair-ex`, `matchbook`, `4casters`, `overtime.io`, `draftkings-predictions`).\nSport ids: 10 soccer, 11 basketball, 14 American football, **27 cricket**.\n\n1. `GET /exchanges/sports`: every sport and its id.\n2. `GET /exchanges/kalshi/fixtures?sport_id=10&status=upcoming`: matches listed on Kalshi.\n3. `GET /exchanges/kalshi/fixtures/{fixture_id}/odds`: live prices for one match.\n4. `GET /exchanges/kalshi/mapping?fixture_ids={fixture_id}`: Kalshi's own ticker for that match.\n5. `GET /contracts/KXSRBSLGAME-26DEC07RDNIMT?exchange=kalshi`: one match by Kalshi ticker (or OddsPapi id):\n   live score, clock and every contract with Yes bid/ask, ready to compare with kalshi.com.\n6. `GET /contracts/{fixture}/history?ticker={market ticker}`: every past price change + opening/closing price.\n7. `WS ws://localhost:8000/ws/contract?fixture=...&ticker=...&history=true`: live feed of that contract\n   (snapshot, optional full history, then live odds/scores/clock). Swagger can't open WebSockets: run\n   `python -m scripts.contract_watch`.\n8. `GET /oddspapi/...`: the **whole OddsPapi API** (32 endpoints: reference data, fixtures, odds, historical\n   odds, CLV, settlement, futures, media) with the same paths and parameters as https://docs.oddspapi.io.\n   No key needed in your calls; the server adds it.\n\n## 2. SportsDataIO: scores and stats\nBase URL `https://api.sportsdata.io`, key `SPORTSDATAIO_API_KEY` (**not configured yet**; the endpoints return 503).\nProvides schedules, live and final scores, box scores, lineups and injuries. The free trial covers soccer for\nUEFA Champions League (competition 3) only, plus NBA/MLB/NHL.\n\n1. `GET /stats/soccer/games?competition=3&day=YYYY-MM-DD`\n2. `GET /stats/soccer/box-scores?day=YYYY-MM-DD`\n3. `GET /stats/nba/games?day=YYYY-MM-DD`\n4. `GET /vendors/sportsdataio/{path}`: any other SportsDataIO endpoint, untouched.\n\n## 3. Our backend\n* `GET /fixtures?lifecycle=ACTIVE`: matches whose markets were activated (24 h before start).\n* `WS /ws/live?fixture_id=...`: real-time scores, odds and lifecycle updates from the background stream\n  (needs `BACKGROUND_JOBS_ENABLED=true`). `WS /ws/contract` (above) works without it.\n* `POST /admin/*`: run the background jobs by hand.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -394,6 +394,2828 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/contracts/lookup": {
+      "get": {
+        "tags": [
+          "OddsPapi - Contracts: one match on one exchange (check against Kalshi)"
+        ],
+        "summary": "Exchange ticker -> OddsPapi fixture id",
+        "description": "Finds the OddsPapi match for an exchange ticker (uses OddsPapi `/fixtures/mapping?bookmakerFixtureIds=`).",
+        "operationId": "lookup_contracts_lookup_get",
+        "parameters": [
+          {
+            "name": "ticker",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Exchange event/market ticker, e.g. KXSRBSLGAME-26DEC07RDNIMT",
+              "title": "Ticker"
+            },
+            "description": "Exchange event/market ticker, e.g. KXSRBSLGAME-26DEC07RDNIMT"
+          },
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Exchange",
+              "description": "Exchange (OddsPapi bookmaker slug)",
+              "default": "kalshi"
+            },
+            "description": "Exchange (OddsPapi bookmaker slug)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/contracts/{fixture}": {
+      "get": {
+        "tags": [
+          "OddsPapi - Contracts: one match on one exchange (check against Kalshi)"
+        ],
+        "summary": "Live snapshot: score, clock and every contract with Yes bid/ask",
+        "description": "Current state of a match on one exchange, fetched live from OddsPapi.\n\n- `fixture`: match info, **live score** (`score`, `period_scores`), **clock**, status, the exchange's\n  event ticker and URL.\n- `contracts[]`: one per outcome. Compare with the exchange's site:\n  - `ticker` = Kalshi market ticker, `side` = yes/no\n  - `yes_ask` = price to buy Yes (Kalshi \"Yes\" button), `yes_bid` = 1 - price to buy No\n  - `back_size` / `lay_size` = size at the best price, `back_levels` / `lay_levels` = order book\n  - `price` = decimal odds (1 / yes_ask), `changed_at_utc` = last change seen by OddsPapi\n\nExamples: `/contracts/KXSRBSLGAME-26DEC07RDNIMT?exchange=kalshi`,\n`/contracts/KXSRBSLGAME-26DEC07RDNIMT?ticker=KXSRBSLGAME-26DEC07RDNIMT-RDN`",
+        "operationId": "contract_snapshot_contracts__fixture__get",
+        "parameters": [
+          {
+            "name": "fixture",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`; a market ticker works too)",
+              "examples": [
+                "KXSRBSLGAME-26DEC07RDNIMT"
+              ],
+              "title": "Fixture"
+            },
+            "description": "OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`; a market ticker works too)"
+          },
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Exchange",
+              "description": "Exchange (OddsPapi bookmaker slug)",
+              "default": "kalshi"
+            },
+            "description": "Exchange (OddsPapi bookmaker slug)"
+          },
+          {
+            "name": "ticker",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these contracts: comma-separated exchange tickers. Kalshi market ticker `KXSRBSLGAME-26DEC07RDNIMT-RDN` = one contract; event ticker = all its outcomes",
+              "examples": [
+                "KXSRBSLGAME-26DEC07RDNIMT-RDN"
+              ],
+              "title": "Ticker"
+            },
+            "description": "Only these contracts: comma-separated exchange tickers. Kalshi market ticker `KXSRBSLGAME-26DEC07RDNIMT-RDN` = one contract; event ticker = all its outcomes"
+          },
+          {
+            "name": "odds_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these contracts: comma-separated OddsPapi odds ids `fixtureId:exchange:outcomeId:playerId` (the `odds_id` column of MasterContract.csv)",
+              "examples": [
+                "id1000021072083178:kalshi:101:0"
+              ],
+              "title": "Odds Ids"
+            },
+            "description": "Only these contracts: comma-separated OddsPapi odds ids `fixtureId:exchange:outcomeId:playerId` (the `odds_id` column of MasterContract.csv)"
+          },
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Skip suspended / inactive contracts",
+              "default": false,
+              "title": "Active Only"
+            },
+            "description": "Skip suspended / inactive contracts"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/contracts/{fixture}/score": {
+      "get": {
+        "tags": [
+          "OddsPapi - Contracts: one match on one exchange (check against Kalshi)"
+        ],
+        "summary": "Live score, clock and status only (no prices)",
+        "description": "Cheap: uses OddsPapi `/fixtures` (200 req/min), not the odds endpoint. Finished matches may return 404\nbecause OddsPapi drops them from `/fixtures`.",
+        "operationId": "contract_score_contracts__fixture__score_get",
+        "parameters": [
+          {
+            "name": "fixture",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`; a market ticker works too)",
+              "examples": [
+                "KXSRBSLGAME-26DEC07RDNIMT"
+              ],
+              "title": "Fixture"
+            },
+            "description": "OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`; a market ticker works too)"
+          },
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Exchange",
+              "description": "Exchange (OddsPapi bookmaker slug)",
+              "default": "kalshi"
+            },
+            "description": "Exchange (OddsPapi bookmaker slug)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/contracts/{fixture}/history": {
+      "get": {
+        "tags": [
+          "OddsPapi - Contracts: one match on one exchange (check against Kalshi)"
+        ],
+        "summary": "Full price history + opening/closing price for selected contracts",
+        "description": "Every price change OddsPapi recorded for the selected contracts (oldest first), plus the current state,\nthe `opening` price (first price OddsPapi saw) and the `closing` price (the closing line, i.e. the price at\nkick-off; for a match that hasn't started it is the latest pre-match price).\n\nNeeds `ticker` or `odds_ids` (at most 50 contracts). A busy live contract has about 10,000 changes;\nuse `limit` or `since` to shorten. History rows have price, implied probability, limit and active only:\nOddsPapi does not keep order-book depth in history, so there is no bid.\n\nExample: `/contracts/KXSRBSLGAME-26DEC07RDNIMT/history?ticker=KXSRBSLGAME-26DEC07RDNIMT-RDN&limit=500`",
+        "operationId": "contract_history_contracts__fixture__history_get",
+        "parameters": [
+          {
+            "name": "fixture",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`; a market ticker works too)",
+              "examples": [
+                "KXSRBSLGAME-26DEC07RDNIMT"
+              ],
+              "title": "Fixture"
+            },
+            "description": "OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`; a market ticker works too)"
+          },
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Exchange",
+              "description": "Exchange (OddsPapi bookmaker slug)",
+              "default": "kalshi"
+            },
+            "description": "Exchange (OddsPapi bookmaker slug)"
+          },
+          {
+            "name": "ticker",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these contracts: comma-separated exchange tickers. Kalshi market ticker `KXSRBSLGAME-26DEC07RDNIMT-RDN` = one contract; event ticker = all its outcomes",
+              "examples": [
+                "KXSRBSLGAME-26DEC07RDNIMT-RDN"
+              ],
+              "title": "Ticker"
+            },
+            "description": "Only these contracts: comma-separated exchange tickers. Kalshi market ticker `KXSRBSLGAME-26DEC07RDNIMT-RDN` = one contract; event ticker = all its outcomes"
+          },
+          {
+            "name": "odds_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these contracts: comma-separated OddsPapi odds ids `fixtureId:exchange:outcomeId:playerId` (the `odds_id` column of MasterContract.csv)",
+              "examples": [
+                "id1000021072083178:kalshi:101:0"
+              ],
+              "title": "Odds Ids"
+            },
+            "description": "Only these contracts: comma-separated OddsPapi odds ids `fixtureId:exchange:outcomeId:playerId` (the `odds_id` column of MasterContract.csv)"
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only changes at/after this time (epoch ms)",
+              "title": "Since"
+            },
+            "description": "Only changes at/after this time (epoch ms)"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the last N changes per contract",
+              "title": "Limit"
+            },
+            "description": "Only the last N changes per contract"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/sports": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Sports",
+        "operationId": "sports_oddspapi_sports_get",
+        "parameters": [
+          {
+            "name": "sportIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated sport ids",
+              "title": "Sportids"
+            },
+            "description": "Comma- or space-separated sport ids"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/bookmakers": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Bookmakers / exchanges on our key",
+        "operationId": "bookmakers_oddspapi_bookmakers_get",
+        "parameters": [
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated slugs; `*` or `all` for every one",
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated slugs; `*` or `all` for every one"
+          },
+          {
+            "name": "playerProps",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: only bookmakers with player props",
+              "title": "Playerprops"
+            },
+            "description": "true: only bookmakers with player props"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/tournaments": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Tournaments (by sportId or tournamentIds)",
+        "description": "Without either filter OddsPapi defaults to sportId=11.",
+        "operationId": "tournaments_oddspapi_tournaments_get",
+        "parameters": [
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "tournamentIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated tournament ids",
+              "title": "Tournamentids"
+            },
+            "description": "Comma- or space-separated tournament ids"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/seasons": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Seasons (by seasonIds or tournamentId)",
+        "operationId": "seasons_oddspapi_seasons_get",
+        "parameters": [
+          {
+            "name": "seasonIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated season ids",
+              "title": "Seasonids"
+            },
+            "description": "Comma- or space-separated season ids"
+          },
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/participants": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Teams / participants",
+        "operationId": "participants_oddspapi_participants_get",
+        "parameters": [
+          {
+            "name": "participantIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated participant ids",
+              "title": "Participantids"
+            },
+            "description": "Comma- or space-separated participant ids"
+          },
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "playerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single player id",
+              "title": "Playerid"
+            },
+            "description": "Single player id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/players": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Players",
+        "operationId": "players_oddspapi_players_get",
+        "parameters": [
+          {
+            "name": "playerIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated player ids",
+              "title": "Playerids"
+            },
+            "description": "Comma- or space-separated player ids"
+          },
+          {
+            "name": "participantId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single participant id",
+              "title": "Participantid"
+            },
+            "description": "Single participant id"
+          },
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/venues": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Venues by id",
+        "operationId": "venues_oddspapi_venues_get",
+        "parameters": [
+          {
+            "name": "venueIds",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma- or space-separated venue ids",
+              "examples": [
+                "5424"
+              ],
+              "title": "Venueids"
+            },
+            "description": "Comma- or space-separated venue ids"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/markets": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Market and outcome names",
+        "description": "Turns `marketId` / `outcomeId` from odds into names (e.g. 101 = Full Time Result, outcome 1).",
+        "operationId": "markets_oddspapi_markets_get",
+        "parameters": [
+          {
+            "name": "marketIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated market ids",
+              "title": "Marketids"
+            },
+            "description": "Comma- or space-separated market ids"
+          },
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "outcomeIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated outcome ids",
+              "title": "Outcomeids"
+            },
+            "description": "Comma- or space-separated outcome ids"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/periods": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Period keys (p1, p2, ...) and names",
+        "description": "Documented by OddsPapi, but it returned 404 on 2026-12-07 (shows here as 502 with status 404).",
+        "operationId": "periods_oddspapi_periods_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/currencies": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Reference data"
+        ],
+        "summary": "Currencies and conversion values",
+        "operationId": "currencies_oddspapi_currencies_get",
+        "parameters": [
+          {
+            "name": "currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Currency code, e.g. EUR, usd, BTC",
+              "title": "Currency"
+            },
+            "description": "Currency code, e.g. EUR, usd, BTC"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Fixtures (upcoming, today, live, mapping)"
+        ],
+        "summary": "Fixtures (by ids or filters)",
+        "description": "With `bookmakers`, each fixture includes `bookmakers.<slug>` (exchange fixture id, URL, hasOdds) and only\nfixtures listed on those bookmakers are returned. Finished matches drop out of this list.",
+        "operationId": "fixtures_oddspapi_fixtures_get",
+        "parameters": [
+          {
+            "name": "fixtureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated fixture ids",
+              "title": "Fixtureids"
+            },
+            "description": "Comma- or space-separated fixture ids"
+          },
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          },
+          {
+            "name": "startTimeFrom",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start time from (epoch seconds)",
+              "title": "Starttimefrom"
+            },
+            "description": "Start time from (epoch seconds)"
+          },
+          {
+            "name": "startTimeTo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start time to (epoch seconds)",
+              "title": "Starttimeto"
+            },
+            "description": "Start time to (epoch seconds)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/today": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Fixtures (upcoming, today, live, mapping)"
+        ],
+        "summary": "Today's fixtures",
+        "description": "Needs `sportId` or `tournamentId` (400 otherwise).",
+        "operationId": "fixtures_today_oddspapi_fixtures_today_get",
+        "parameters": [
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/live": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Fixtures (upcoming, today, live, mapping)"
+        ],
+        "summary": "Live fixtures (score, clock, status)",
+        "description": "Needs `sportId` or `tournamentId` (400 otherwise). Example: `sportId=11&bookmakers=kalshi`.",
+        "operationId": "fixtures_live_oddspapi_fixtures_live_get",
+        "parameters": [
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/mapping": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Fixtures (upcoming, today, live, mapping)"
+        ],
+        "summary": "OddsPapi fixture id <-> exchange fixture id",
+        "operationId": "fixtures_mapping_oddspapi_fixtures_mapping_get",
+        "parameters": [
+          {
+            "name": "bookmaker",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single bookmaker slug",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmaker"
+            },
+            "description": "Single bookmaker slug"
+          },
+          {
+            "name": "fixtureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated OddsPapi fixture ids",
+              "title": "Fixtureids"
+            },
+            "description": "Comma- or space-separated OddsPapi fixture ids"
+          },
+          {
+            "name": "bookmakerFixtureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated exchange fixture ids, e.g. Kalshi event ticker KXSRBSLGAME-26DEC07RDNIMT",
+              "title": "Bookmakerfixtureids"
+            },
+            "description": "Comma- or space-separated exchange fixture ids, e.g. Kalshi event ticker KXSRBSLGAME-26DEC07RDNIMT"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/odds": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Odds (current prices)"
+        ],
+        "summary": "Current odds + order book for one fixture",
+        "description": "`odds.<bookmaker>.<oddsId>` with price, limit, `meta.back[]` / `meta.lay[]` (cents, size), exchange ids.\nAlso returns the fixture's score and clock.",
+        "operationId": "fixture_odds_oddspapi_fixtures_odds_get",
+        "parameters": [
+          {
+            "name": "fixtureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single OddsPapi fixture id",
+              "examples": [
+                "id1000021072083178"
+              ],
+              "title": "Fixtureid"
+            },
+            "description": "Single OddsPapi fixture id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only odds with changedAt >= since (epoch milliseconds)",
+              "title": "Since"
+            },
+            "description": "Only odds with changedAt >= since (epoch milliseconds)"
+          },
+          {
+            "name": "marketActive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter on marketActive",
+              "title": "Marketactive"
+            },
+            "description": "Filter on marketActive"
+          },
+          {
+            "name": "mainLine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter on mainLine",
+              "title": "Mainline"
+            },
+            "description": "Filter on mainLine"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/odds/main": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Odds (current prices)"
+        ],
+        "summary": "Main-line odds for up to 100 fixtures",
+        "description": "Give exactly one of `tournamentId` or `fixtureIds`.",
+        "operationId": "fixture_odds_main_oddspapi_fixtures_odds_main_get",
+        "parameters": [
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          },
+          {
+            "name": "fixtureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated fixture ids (max 100)",
+              "title": "Fixtureids"
+            },
+            "description": "Comma- or space-separated fixture ids (max 100)"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only odds with changedAt >= since (epoch milliseconds)",
+              "title": "Since"
+            },
+            "description": "Only odds with changedAt >= since (epoch milliseconds)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/odds/parlay": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Odds (current prices)"
+        ],
+        "summary": "Parlay price from odds ids",
+        "operationId": "fixture_odds_parlay_oddspapi_fixtures_odds_parlay_get",
+        "parameters": [
+          {
+            "name": "oddsIds",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma- or space-separated odds ids, max 20 legs",
+              "title": "Oddsids"
+            },
+            "description": "Comma- or space-separated odds ids, max 20 legs"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/odds/sgp": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Odds (current prices)"
+        ],
+        "summary": "Same-game parlay price (one fixture)",
+        "operationId": "fixture_odds_sgp_oddspapi_fixtures_odds_sgp_get",
+        "parameters": [
+          {
+            "name": "oddsIds",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma- or space-separated odds ids of one fixture, max 20",
+              "title": "Oddsids"
+            },
+            "description": "Comma- or space-separated odds ids of one fixture, max 20"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/odds/historical": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Historical odds, CLV & settlement"
+        ],
+        "summary": "Every price change for a fixture",
+        "description": "`odds.<bookmaker>.<oddsId>.<changedAt>` -> price, limit, active. Large: about 10k rows (2.5 MB) per\ncontract for a live match, so pass `oddsIds`. `/contracts/{fixture}/history` returns the same data flattened.",
+        "operationId": "fixture_odds_historical_oddspapi_fixtures_odds_historical_get",
+        "parameters": [
+          {
+            "name": "fixtureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single OddsPapi fixture id",
+              "examples": [
+                "id1000021072083178"
+              ],
+              "title": "Fixtureid"
+            },
+            "description": "Single OddsPapi fixture id"
+          },
+          {
+            "name": "bookmaker",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single bookmaker slug; required when oddsIds is not given",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmaker"
+            },
+            "description": "Single bookmaker slug; required when oddsIds is not given"
+          },
+          {
+            "name": "oddsIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`",
+              "examples": [
+                "id1000021072083178:kalshi:101:0"
+              ],
+              "title": "Oddsids"
+            },
+            "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/odds/clv": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Historical odds, CLV & settlement"
+        ],
+        "summary": "Opening (olv) and closing (clv) price",
+        "operationId": "fixture_odds_clv_oddspapi_fixtures_odds_clv_get",
+        "parameters": [
+          {
+            "name": "fixtureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single OddsPapi fixture id",
+              "examples": [
+                "id1000021072083178"
+              ],
+              "title": "Fixtureid"
+            },
+            "description": "Single OddsPapi fixture id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          },
+          {
+            "name": "oddsIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`",
+              "examples": [
+                "id1000021072083178:kalshi:101:0"
+              ],
+              "title": "Oddsids"
+            },
+            "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/fixtures/settlement": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Historical odds, CLV & settlement"
+        ],
+        "summary": "Settlement (result) per outcome",
+        "description": "Returned 502 from OddsPapi on our trial key (2026-12-07).",
+        "operationId": "fixture_settlement_oddspapi_fixtures_settlement_get",
+        "parameters": [
+          {
+            "name": "fixtureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single OddsPapi fixture id",
+              "examples": [
+                "id1000021072083178"
+              ],
+              "title": "Fixtureid"
+            },
+            "description": "Single OddsPapi fixture id"
+          },
+          {
+            "name": "outcomeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single outcome id",
+              "title": "Outcomeid"
+            },
+            "description": "Single outcome id"
+          },
+          {
+            "name": "playerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single player id",
+              "title": "Playerid"
+            },
+            "description": "Single player id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Futures (by ids, sport or tournament)",
+        "operationId": "futures_oddspapi_futures_get",
+        "parameters": [
+          {
+            "name": "futureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated future ids",
+              "title": "Futureids"
+            },
+            "description": "Comma-separated future ids"
+          },
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          },
+          {
+            "name": "startTimeFrom",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start time from (epoch seconds)",
+              "title": "Starttimefrom"
+            },
+            "description": "Start time from (epoch seconds)"
+          },
+          {
+            "name": "startTimeTo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start time to (epoch seconds)",
+              "title": "Starttimeto"
+            },
+            "description": "Start time to (epoch seconds)"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Note: OddsPapi says no future carries a bookmaker mapping yet, so any value returns an empty list",
+              "title": "Bookmakers"
+            },
+            "description": "Note: OddsPapi says no future carries a bookmaker mapping yet, so any value returns an empty list"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures/live": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Live futures",
+        "operationId": "futures_live_oddspapi_futures_live_get",
+        "parameters": [
+          {
+            "name": "sportId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)",
+              "examples": [
+                10
+              ],
+              "title": "Sportid"
+            },
+            "description": "Single sport id (10 soccer, 11 basketball, 14 American football, 27 cricket)"
+          },
+          {
+            "name": "tournamentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Single tournament id",
+              "examples": [
+                17
+              ],
+              "title": "Tournamentid"
+            },
+            "description": "Single tournament id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures/odds": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Current odds for one future",
+        "operationId": "future_odds_oddspapi_futures_odds_get",
+        "parameters": [
+          {
+            "name": "futureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single future id",
+              "examples": [
+                "id11000132131631"
+              ],
+              "title": "Futureid"
+            },
+            "description": "Single future id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only odds with changedAt >= since (epoch milliseconds)",
+              "title": "Since"
+            },
+            "description": "Only odds with changedAt >= since (epoch milliseconds)"
+          },
+          {
+            "name": "mainLines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only main lines",
+              "title": "Mainlines"
+            },
+            "description": "Only main lines"
+          },
+          {
+            "name": "includeFuture",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Include futureMeta",
+              "title": "Includefuture"
+            },
+            "description": "Include futureMeta"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures/odds/clv": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Opening / closing price for a future",
+        "operationId": "future_odds_clv_oddspapi_futures_odds_clv_get",
+        "parameters": [
+          {
+            "name": "futureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single future id",
+              "examples": [
+                "id11000132131631"
+              ],
+              "title": "Futureid"
+            },
+            "description": "Single future id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmakers"
+            },
+            "description": "Comma- or space-separated bookmaker slugs, e.g. `kalshi,polymarket`"
+          },
+          {
+            "name": "oddsIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`",
+              "examples": [
+                "id1000021072083178:kalshi:101:0"
+              ],
+              "title": "Oddsids"
+            },
+            "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures/odds/historical": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Every price change for a future",
+        "operationId": "future_odds_historical_oddspapi_futures_odds_historical_get",
+        "parameters": [
+          {
+            "name": "futureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single future id",
+              "examples": [
+                "id11000132131631"
+              ],
+              "title": "Futureid"
+            },
+            "description": "Single future id"
+          },
+          {
+            "name": "bookmakers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exactly one slug when oddsIds is not given",
+              "title": "Bookmakers"
+            },
+            "description": "Exactly one slug when oddsIds is not given"
+          },
+          {
+            "name": "oddsIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`",
+              "examples": [
+                "id1000021072083178:kalshi:101:0"
+              ],
+              "title": "Oddsids"
+            },
+            "description": "Comma- or space-separated odds ids `fixtureId:bookmaker:outcomeId:playerId`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures/mapping": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Future id <-> exchange future id",
+        "operationId": "futures_mapping_oddspapi_futures_mapping_get",
+        "parameters": [
+          {
+            "name": "bookmaker",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single bookmaker slug",
+              "examples": [
+                "kalshi"
+              ],
+              "title": "Bookmaker"
+            },
+            "description": "Single bookmaker slug"
+          },
+          {
+            "name": "futureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated future ids",
+              "title": "Futureids"
+            },
+            "description": "Comma- or space-separated future ids"
+          },
+          {
+            "name": "bookmakerFutureIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma- or space-separated exchange future ids",
+              "title": "Bookmakerfutureids"
+            },
+            "description": "Comma- or space-separated exchange future ids"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/futures/settlement": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Futures (outrights)"
+        ],
+        "summary": "Settlement for a future",
+        "description": "OddsPapi: rolling out, not yet serving results.",
+        "operationId": "future_settlement_oddspapi_futures_settlement_get",
+        "parameters": [
+          {
+            "name": "futureId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Single future id",
+              "examples": [
+                "id11000132131631"
+              ],
+              "title": "Futureid"
+            },
+            "description": "Single future id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/media/bookmakers/{slug}": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Media (images)"
+        ],
+        "summary": "Bookmaker logo (redirect)",
+        "operationId": "media_bookmaker_oddspapi_media_bookmakers__slug__get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "pinnacle"
+              ],
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/media/categories/{category}": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Media (images)"
+        ],
+        "summary": "Country / category icon (redirect)",
+        "operationId": "media_category_oddspapi_media_categories__category__get",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "de"
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/media/tournaments/{tournament_id}": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Media (images)"
+        ],
+        "summary": "Tournament image (redirect)",
+        "operationId": "media_tournament_oddspapi_media_tournaments__tournament_id__get",
+        "parameters": [
+          {
+            "name": "tournament_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "210"
+              ],
+              "title": "Tournament Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oddspapi/media/participants/{participant_id}": {
+      "get": {
+        "tags": [
+          "OddsPapi API - Media (images)"
+        ],
+        "summary": "Team / participant image (redirect)",
+        "operationId": "media_participant_oddspapi_media_participants__participant_id__get",
+        "parameters": [
+          {
+            "name": "participant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": [
+                "25737"
+              ],
+              "title": "Participant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -1060,6 +3882,26 @@
         }
       }
     },
+    "/ws/contract/status": {
+      "get": {
+        "tags": [
+          "Backend - Live WebSocket"
+        ],
+        "summary": "Open /ws/contract upstream connections",
+        "description": "One entry per match being streamed: subscribers, OddsPapi connection state, message counts, last error.",
+        "operationId": "contract_status_ws_contract_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/sync-fixtures": {
       "post": {
         "tags": [
@@ -1297,7 +4139,9 @@
           "crypto.com",
           "draftkings-predictions",
           "betfair-ex",
-          "matchbook"
+          "matchbook",
+          "4casters",
+          "overtime.io"
         ],
         "title": "Exchange",
         "description": "OddsPapi bookmaker slugs for prediction-market exchanges."
@@ -1740,6 +4584,34 @@
       "description": "**Vendor 1: OddsPapi** (`https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`). Prediction-market data: matches listed on Kalshi, Polymarket, Polymarket US, ProphetX, Limitless..., live prices with order-book depth, and each exchange's own id for a match (Kalshi ticker, Polymarket slug). Sport ids: 10 soccer, 11 basketball, 14 American football, 27 cricket."
     },
     {
+      "name": "OddsPapi - Contracts: one match on one exchange (check against Kalshi)",
+      "description": "One match, or some of its contracts, on one exchange, shaped for checking against the exchange's own site. `{fixture}` accepts an OddsPapi fixture id (`id1000021072083178`) **or** the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`). Filter with `ticker` (Kalshi market ticker such as `KXSRBSLGAME-26DEC07RDNIMT-RDN`) or `odds_ids`. Each contract has `yes_bid` / `yes_ask` (compare with Kalshi's Yes price), the order book, live score and clock. For a live feed of the same contract use the WebSocket `ws://localhost:8000/ws/contract` (see the Backend - Live WebSocket section)."
+    },
+    {
+      "name": "OddsPapi API - Reference data",
+      "description": "Sports, bookmakers, tournaments, seasons, teams, players, venues, markets, periods, currencies. Mirrors the OddsPapi endpoint of the same path one-to-one (`/oddspapi/X` = `https://v5.oddspapi.io/en/X`): same parameter names as https://docs.oddspapi.io, response untouched, API key added by the server."
+    },
+    {
+      "name": "OddsPapi API - Fixtures (upcoming, today, live, mapping)",
+      "description": "Fixture lists and exchange id mapping. Mirrors the OddsPapi endpoint of the same path one-to-one (`/oddspapi/X` = `https://v5.oddspapi.io/en/X`): same parameter names as https://docs.oddspapi.io, response untouched, API key added by the server."
+    },
+    {
+      "name": "OddsPapi API - Odds (current prices)",
+      "description": "Current prices: one fixture, main lines for many fixtures, parlays. Mirrors the OddsPapi endpoint of the same path one-to-one (`/oddspapi/X` = `https://v5.oddspapi.io/en/X`): same parameter names as https://docs.oddspapi.io, response untouched, API key added by the server."
+    },
+    {
+      "name": "OddsPapi API - Historical odds, CLV & settlement",
+      "description": "Every price change of a contract (`/fixtures/odds/historical`), opening and closing price (`/fixtures/odds/clv`), settlement. History rows carry price, limit and active only (no order-book depth). `/fixtures/settlement` returned 502 from OddsPapi on our trial (2026-12-07). Mirrors the OddsPapi endpoint of the same path one-to-one (`/oddspapi/X` = `https://v5.oddspapi.io/en/X`): same parameter names as https://docs.oddspapi.io, response untouched, API key added by the server."
+    },
+    {
+      "name": "OddsPapi API - Futures (outrights)",
+      "description": "Outright / season markets. Mirrors the OddsPapi endpoint of the same path one-to-one (`/oddspapi/X` = `https://v5.oddspapi.io/en/X`): same parameter names as https://docs.oddspapi.io, response untouched, API key added by the server."
+    },
+    {
+      "name": "OddsPapi API - Media (images)",
+      "description": "Logos and images. Returns a redirect to the image. Mirrors the OddsPapi endpoint of the same path one-to-one (`/oddspapi/X` = `https://v5.oddspapi.io/en/X`): same parameter names as https://docs.oddspapi.io, response untouched, API key added by the server."
+    },
+    {
       "name": "OddsPapi - Raw passthrough (trial only)",
       "description": "Any OddsPapi GET endpoint, with the key added on the server side. Example: path `fixtures/today`, query `sportId=10`. Docs: https://docs.oddspapi.io. Remove in production."
     },
@@ -1757,7 +4629,7 @@
     },
     {
       "name": "Backend - Live WebSocket",
-      "description": "WebSocket `/ws/live`. Swagger can't run WebSockets; see the README."
+      "description": "Swagger can't open WebSockets; use `python -m scripts.contract_watch` or any WebSocket client.\n\n**`ws://localhost:8000/ws/contract`**: live feed for one match or contract, no background jobs needed. Query: `fixture` (OddsPapi id or exchange event ticker), `exchange` (default `kalshi`), `ticker` and/or `odds_ids` (only these contracts), `history=true` (send every past price change first; needs `ticker` or `odds_ids`), `history_limit` (last N changes per contract). Messages: `subscribed`, `snapshot`, `history`, `history_complete`, then live `odds` / `scores` / `clocks` / `fixtures` / `bookmakers`, and `heartbeat` every 25 s.\n\n**`ws://localhost:8000/ws/live`**: everything from the background stream (needs `BACKGROUND_JOBS_ENABLED=true`). `GET /ws/contract/status` lists open contract streams."
     },
     {
       "name": "Backend - Admin jobs",

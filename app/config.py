@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     activation_window_hours: int = 24
     sync_horizon_days: int = 3
     master_contract_path: str = "MasterContract.csv"
+    # /ws/contract opens one OddsPapi WebSocket per watched match; OddsPapi allows 8 per API key
+    contract_ws_max_upstreams: int = 5
 
     @property
     def exchange_list(self) -> list[str]:

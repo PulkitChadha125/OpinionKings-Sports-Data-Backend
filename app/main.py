@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI
 from sqlalchemy import select
 
-from app.api import admin, exchanges, fixtures, health, live, stats, vendors
+from app.api import admin, contracts, exchanges, fixtures, health, live, oddspapi_catalog, stats, vendors
 from app.api.tags import OPENAPI_TAGS
 from app.config import get_settings
 from app.db import create_tables, make_engine, make_session_factory
@@ -14,6 +14,7 @@ from app.models import Fixture
 from app.providers.oddspapi import OddsPapiClient
 from app.providers.sportsdataio import SportsDataIOClient
 from app.services import jobs
+from app.services.contract_stream import ContractStreamManager
 from app.services.latency import LatencyTracker
 from app.services.live_hub import LiveHub
 from app.services.normalize import extract_result_score, parse_oddspapi_fixture
@@ -72,6 +73,8 @@ async def lifespan(app: FastAPI):
         tracker=tracker, hub=LiveHub(),
         oddspapi=OddsPapiClient(http, tracker, s.oddspapi_api_key, s.oddspapi_base_url, s.oddspapi_lang),
         sportsdataio=SportsDataIOClient(http, tracker, s.sportsdataio_api_key, s.sportsdataio_base_url),
+        contract_streams=ContractStreamManager(s.oddspapi_ws_url, s.oddspapi_api_key, tracker,
+                                               max_upstreams=s.contract_ws_max_upstreams),
     )
     app.state.ctx = state
 
@@ -96,6 +99,7 @@ async def lifespan(app: FastAPI):
     for t in state.tasks:
         t.cancel()
     await asyncio.gather(*state.tasks, return_exceptions=True)
+    await state.contract_streams.close()
     await jobs.flush_latency(state.session_factory, tracker)
     await http.aclose()
     await engine.dispose()
@@ -118,7 +122,15 @@ Sport ids: 10 soccer, 11 basketball, 14 American football, **27 cricket**.
 2. `GET /exchanges/kalshi/fixtures?sport_id=10&status=upcoming`: matches listed on Kalshi.
 3. `GET /exchanges/kalshi/fixtures/{fixture_id}/odds`: live prices for one match.
 4. `GET /exchanges/kalshi/mapping?fixture_ids={fixture_id}`: Kalshi's own ticker for that match.
-5. `GET /vendors/oddspapi/{path}`: any other OddsPapi endpoint, untouched.
+5. `GET /contracts/KXSRBSLGAME-26DEC07RDNIMT?exchange=kalshi`: one match by Kalshi ticker (or OddsPapi id):
+   live score, clock and every contract with Yes bid/ask, ready to compare with kalshi.com.
+6. `GET /contracts/{fixture}/history?ticker={market ticker}`: every past price change + opening/closing price.
+7. `WS ws://localhost:8000/ws/contract?fixture=...&ticker=...&history=true`: live feed of that contract
+   (snapshot, optional full history, then live odds/scores/clock). Swagger can't open WebSockets: run
+   `python -m scripts.contract_watch`.
+8. `GET /oddspapi/...`: the **whole OddsPapi API** (32 endpoints: reference data, fixtures, odds, historical
+   odds, CLV, settlement, futures, media) with the same paths and parameters as https://docs.oddspapi.io.
+   No key needed in your calls; the server adds it.
 
 ## 2. SportsDataIO: scores and stats
 Base URL `https://api.sportsdata.io`, key `SPORTSDATAIO_API_KEY` (**not configured yet**; the endpoints return 503).
@@ -132,7 +144,8 @@ UEFA Champions League (competition 3) only, plus NBA/MLB/NHL.
 
 ## 3. Our backend
 * `GET /fixtures?lifecycle=ACTIVE`: matches whose markets were activated (24 h before start).
-* `WS /ws/live?fixture_id=...`: real-time scores, odds and lifecycle updates.
+* `WS /ws/live?fixture_id=...`: real-time scores, odds and lifecycle updates from the background stream
+  (needs `BACKGROUND_JOBS_ENABLED=true`). `WS /ws/contract` (above) works without it.
 * `POST /admin/*`: run the background jobs by hand.
 """
 
@@ -140,6 +153,8 @@ UEFA Champions League (competition 3) only, plus NBA/MLB/NHL.
 app = FastAPI(title="OpinionKings Sports Data Backend", version="0.1.0", description=DESCRIPTION,
               openapi_tags=OPENAPI_TAGS, lifespan=lifespan)
 app.include_router(exchanges.router)
+app.include_router(contracts.router)
+app.include_router(oddspapi_catalog.router)
 app.include_router(stats.router)
 app.include_router(vendors.router)
 app.include_router(fixtures.router)

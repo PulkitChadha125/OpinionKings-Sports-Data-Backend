@@ -24,6 +24,8 @@ MAX_RESPONSE_CHARS = 6000
 SKIP = {
     ("POST", "/admin/activate-markets"): "Not executed: slow (about 1 s per fixture starting within 24 h).",
     ("POST", "/admin/link-sportsdataio"): "Not executed: needs SPORTSDATAIO_API_KEY.",
+    ("POST", "/exchanges/master-contract"): "Not executed: rebuilds MasterContract.csv (about 5-6 minutes).",
+    ("GET", "/exchanges/master-contract"): "Not executed: returns the CSV file (100+ MB).",
 }
 
 
@@ -57,9 +59,18 @@ def summarize_fields(data: Any) -> str:
 def main() -> None:
     spec = app.openapi()
     with TestClient(app) as client:
-        # Pick a real upcoming Kalshi fixture so the fixture-specific examples return data.
-        fixtures = client.get("/exchanges/kalshi/fixtures", params={"sport_id": 10, "status": "upcoming"}).json()
-        fid = fixtures[0]["oddspapi_id"] if isinstance(fixtures, list) and fixtures else "id1000085176169220"
+        # Pick a real Kalshi fixture with prices (live first) so the fixture-specific examples return data.
+        fid, event = "id1000085176169220", None
+        for status in ("live", "upcoming"):
+            raw = client.get("/exchanges/kalshi/fixtures", params={"sport_id": 10, "status": status, "raw": "true"}).json()
+            priced = [f for f in raw if ((f.get("bookmakers") or {}).get("kalshi") or {}).get("hasOdds")] \
+                if isinstance(raw, list) else []
+            if priced:
+                fid, event = priced[0]["fixtureId"], priced[0]["bookmakers"]["kalshi"]["bookmakerFixtureId"]
+                break
+        snap = client.get(f"/contracts/{fid}").json()
+        first = (snap.get("contracts") or [{}])[0] if isinstance(snap, dict) else {}
+        odds_id, market_ticker = first.get("odds_id", f"{fid}:kalshi:101:0"), first.get("ticker") or event or fid
         today = date.today().isoformat()
 
         # (method, path) -> list of (path_values, query_params) examples to run
@@ -81,6 +92,43 @@ def main() -> None:
             ("GET", "/fixtures"): [({}, {"sport_id": 10, "limit": 3})],
             ("GET", "/fixtures/{fixture_id}"): [({"fixture_id": fid}, {})],
             ("GET", "/vendors/oddspapi/{path}"): [({"path": "fixtures/today"}, {"sportId": 10})],
+            # contracts (one match on one exchange)
+            ("GET", "/contracts/lookup"): [({}, {"ticker": event or fid, "exchange": "kalshi"})],
+            ("GET", "/contracts/{fixture}"): [({"fixture": event or fid}, {"exchange": "kalshi"}),
+                                              ({"fixture": event or fid}, {"ticker": market_ticker})],
+            ("GET", "/contracts/{fixture}/score"): [({"fixture": event or fid}, {})],
+            ("GET", "/contracts/{fixture}/history"): [({"fixture": event or fid}, {"ticker": market_ticker, "limit": 5})],
+            # full OddsPapi catalogue
+            ("GET", "/oddspapi/tournaments"): [({}, {"sportId": 27})],
+            ("GET", "/oddspapi/seasons"): [({}, {"tournamentId": 17})],
+            ("GET", "/oddspapi/participants"): [({}, {"participantIds": "25737"})],
+            ("GET", "/oddspapi/players"): [({}, {"participantId": 25737})],
+            ("GET", "/oddspapi/venues"): [({}, {"venueIds": "5424"})],
+            ("GET", "/oddspapi/markets"): [({}, {"outcomeIds": "101,102,103"})],
+            ("GET", "/oddspapi/currencies"): [({}, {"currency": "usd"})],
+            ("GET", "/oddspapi/bookmakers"): [({}, {"bookmakers": "kalshi,polymarket"})],
+            ("GET", "/oddspapi/fixtures"): [({}, {"fixtureIds": fid, "bookmakers": "kalshi"})],
+            ("GET", "/oddspapi/fixtures/today"): [({}, {"sportId": 10, "bookmakers": "kalshi"})],
+            ("GET", "/oddspapi/fixtures/live"): [({}, {"sportId": 10, "bookmakers": "kalshi"})],
+            ("GET", "/oddspapi/fixtures/mapping"): [({}, {"bookmaker": "kalshi", "fixtureIds": fid})],
+            ("GET", "/oddspapi/fixtures/odds"): [({}, {"fixtureId": fid, "bookmakers": "kalshi"})],
+            ("GET", "/oddspapi/fixtures/odds/main"): [({}, {"fixtureIds": fid, "bookmakers": "kalshi"})],
+            ("GET", "/oddspapi/fixtures/odds/parlay"): [({}, {"oddsIds": odds_id})],
+            ("GET", "/oddspapi/fixtures/odds/sgp"): [({}, {"oddsIds": odds_id})],
+            ("GET", "/oddspapi/fixtures/odds/historical"): [({}, {"fixtureId": fid, "oddsIds": odds_id})],
+            ("GET", "/oddspapi/fixtures/odds/clv"): [({}, {"fixtureId": fid, "oddsIds": odds_id})],
+            ("GET", "/oddspapi/fixtures/settlement"): [({}, {"fixtureId": fid})],
+            ("GET", "/oddspapi/futures"): [({}, {"sportId": 10})],
+            ("GET", "/oddspapi/futures/live"): [({}, {"sportId": 10})],
+            ("GET", "/oddspapi/futures/odds"): [({}, {"futureId": "id100008531375121"})],
+            ("GET", "/oddspapi/futures/odds/clv"): [({}, {"futureId": "id100008531375121"})],
+            ("GET", "/oddspapi/futures/odds/historical"): [({}, {"futureId": "id100008531375121", "bookmakers": "pinnacle"})],
+            ("GET", "/oddspapi/futures/mapping"): [({}, {"bookmaker": "kalshi", "futureIds": "id100008531375121"})],
+            ("GET", "/oddspapi/futures/settlement"): [({}, {"futureId": "id100008531375121"})],
+            ("GET", "/oddspapi/media/bookmakers/{slug}"): [({"slug": "pinnacle"}, {})],
+            ("GET", "/oddspapi/media/categories/{category}"): [({"category": "de"}, {})],
+            ("GET", "/oddspapi/media/tournaments/{tournament_id}"): [({"tournament_id": "17"}, {})],
+            ("GET", "/oddspapi/media/participants/{participant_id}"): [({"participant_id": "25737"}, {})],
             ("GET", "/vendors/sportsdataio/{path}"): [({"path": "v4/soccer/scores/json/Competitions"}, {})],
         }
 
@@ -102,7 +150,7 @@ def main() -> None:
                     continue
                 for path_vals, query in examples.get((method, path), [({}, {})]):
                     url = path.format(**path_vals)
-                    resp = client.request(method, url, params=query)
+                    resp = client.request(method, url, params=query, follow_redirects=False)
                     qs = "&".join(f"{k}={v}" for k, v in query.items())
                     full = f"http://localhost:8000{url}" + (f"?{qs}" if qs else "")
                     curl = f"curl -X {method} \"{full}\"" if method != "GET" else f"curl \"{full}\""
@@ -126,6 +174,23 @@ def main() -> None:
         "Example request": "ws://localhost:8000/ws/live?fixture_id=" + fid,
         "HTTP status": "101", "Response fields": "object; fields: type, fixtureId, ts, payload",
         "Example response": '{"type": "odds", "fixtureId": "' + fid + '", "ts": 1794927229749, "payload": {...}}',
+    })
+
+    rows.append({
+        "Group": "live", "Method": "WEBSOCKET", "Endpoint": "/ws/contract",
+        "Description": "Live feed for one match or contract on one exchange (no background jobs needed): snapshot, "
+                       "optional full price history, then live odds / scores / clocks / fixtures / bookmakers, "
+                       "heartbeat every 25 s. Terminal client: python -m scripts.contract_watch",
+        "Parameters": "fixture (OddsPapi fixture id or exchange event ticker); exchange (default kalshi); ticker "
+                      "(comma list of market tickers); odds_ids (comma list); history (true/false); history_limit (int)",
+        "Example request": f"ws://localhost:8000/ws/contract?fixture={event or fid}&ticker={market_ticker}"
+                           f"&history=true&history_limit=100",
+        "HTTP status": "101",
+        "Response fields": "messages: subscribed, snapshot, history, history_complete, odds, scores, clocks, "
+                           "fixtures, bookmakers, heartbeat, error",
+        "Example response": '{"type": "odds", "fixtureId": "' + fid + '", "ts": 1796650293710, "delay_ms": 160, '
+                            '"contracts": [{"ticker": "' + str(market_ticker) + '", "yes_bid": 0.8, "yes_ask": 0.81, '
+                            '"back_size": 1746.8, ...}]}',
     })
 
     OUT.parent.mkdir(exist_ok=True)

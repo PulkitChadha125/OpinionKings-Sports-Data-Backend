@@ -47,7 +47,7 @@ uvicorn app.main:app --reload
 ## 2. Testing
 
 ```bash
-.venv\Scripts\python -m pytest -q                       # 19 unit/integration tests (vendors mocked)
+.venv\Scripts\python -m pytest -q                       # 36 unit/integration tests (vendors mocked)
 .venv\Scripts\python -m scripts.test_apis               # hits every REAL vendor endpoint + 30 s WebSocket
 .venv\Scripts\python -m scripts.test_apis --skip-ws     # REST only
 .venv\Scripts\python -m scripts.export_endpoints_csv    # docs/api_endpoints.csv: every endpoint, params, real response
@@ -113,6 +113,82 @@ curl "http://localhost:8000/exchanges/kalshi/fixtures?sport_id=27&status=upcomin
 curl "http://localhost:8000/exchanges/kalshi/fixtures/FIXTURE_ID/odds"
 curl "http://localhost:8000/exchanges/kalshi/mapping?fixture_ids=FIXTURE_ID"
 curl "http://localhost:8000/vendors/oddspapi/fixtures/today?sportId=10"                    # sportId is required
+```
+
+### One match / one contract: check it against Kalshi (`/contracts`, `/ws/contract`)
+
+Everything goes through our backend; the OddsPapi key stays on the server. `{fixture}` accepts either an
+OddsPapi fixture id (`id1000021072083178`) or the exchange's event ticker (Kalshi `KXSRBSLGAME-26DEC07RDNIMT`).
+`ticker` narrows to one market (`KXSRBSLGAME-26DEC07RDNIMT-RDN`); `odds_ids` takes OddsPapi odds ids
+(`odds_id` column of MasterContract.csv). `exchange` defaults to `kalshi`.
+
+| Request | Returns |
+|---|---|
+| `GET /contracts/lookup?ticker=KXSRBSLGAME-26DEC07RDNIMT` | The OddsPapi fixture id for a Kalshi ticker, plus match info |
+| `GET /contracts/{fixture}` | **Live snapshot**: score, period scores, clock, status, Kalshi event ticker and URL, and every contract with `ticker`, `yes_bid`, `yes_ask`, sizes, order book |
+| `GET /contracts/{fixture}/score` | Score, clock and status only (cheaper, no prices) |
+| `GET /contracts/{fixture}/history?ticker=...&limit=500` | **History**: every price change (oldest first), plus `opening` and `closing` (price at kick-off) |
+| `WS /ws/contract?fixture=...&ticker=...&history=true` | **Live feed**: snapshot, optional full history, then live odds / score / clock / status |
+| `GET /ws/contract/status` | Which matches are being streamed and the upstream connection state |
+
+How the fields compare with Kalshi (checked against Kalshi's own API on 2026-12-07; exact or 1¢ apart, the gap
+being the time between the two requests):
+
+| Our field | Kalshi |
+|---|---|
+| `fixture.exchange_fixture_id` | event ticker |
+| `contracts[].ticker` | market ticker (the `bookmaker_outcome_id` without `:yes`) |
+| `contracts[].yes_ask` (= best back `cents`) | Yes ask = price to buy Yes |
+| `contracts[].yes_bid` (= 1 − best lay `cents`) | Yes bid |
+| `contracts[].back_size` | size at the Yes ask |
+| `fixture.score`, `fixture.clock` | the live score on the Kalshi page |
+
+History rows only have price, implied probability (= 1 / price ≈ Yes ask), limit and active. OddsPapi keeps no
+order-book depth in history, so there is no historical bid. A busy live contract has 10,000+ changes.
+
+**Live feed in a terminal.** The server must be running; background jobs are **not** needed:
+```bat
+.venv\Scripts\python -m scripts.contract_watch --fixture KXSRBSLGAME-26DEC07RDNIMT
+.venv\Scripts\python -m scripts.contract_watch --ticker KXSRBSLGAME-26DEC07RDNIMT-RDN --history --history-limit 50
+.venv\Scripts\python -m scripts.contract_watch --fixture KXCBAGAME-26DEC070635BEDSHAX --clock --save reports\watch.jsonl
+```
+It prints the snapshot, then a line each time a contract's Yes bid or ask changes (`--all` for every update,
+including size-only changes), score changes, and a heartbeat after 25 s of silence. `--save` also writes every
+message to a JSON-lines file.
+
+`/ws/contract` messages: `subscribed` → `snapshot` → (`history` chunks of 1,000 rows → `history_complete`) → live
+`odds` (`contracts[]` with the fields above and `delay_ms`), `scores`, `clocks`, `fixtures` (status),
+`bookmakers` (exchange suspended / stale), `heartbeat` every 25 s, `error`. Each watched match opens one OddsPapi
+WebSocket filtered to that fixture and exchange. Clients watching the same match share it, and it closes when the
+last one leaves. OddsPapi allows 8 connections per key, so at most `CONTRACT_WS_MAX_UPSTREAMS` (default 5)
+matches can be watched at once.
+
+### Full OddsPapi API (`/oddspapi/*`)
+
+All 32 OddsPapi REST endpoints, one-to-one: `GET /oddspapi/<path>` = `https://v5.oddspapi.io/en/<path>`, with the
+same parameter names as https://docs.oddspapi.io (e.g. `fixtureId`, `sportId`, `oddsIds`). The response is passed
+through untouched. Vendor errors come back as `502` with OddsPapi's status and message in `detail`.
+
+| Swagger section | Endpoints |
+|---|---|
+| Reference data | `sports`, `bookmakers`, `tournaments`, `seasons`, `participants`, `players`, `venues`, `markets`, `periods`, `currencies` |
+| Fixtures | `fixtures`, `fixtures/today`, `fixtures/live`, `fixtures/mapping` |
+| Odds (current) | `fixtures/odds`, `fixtures/odds/main`, `fixtures/odds/parlay`, `fixtures/odds/sgp` |
+| History | `fixtures/odds/historical`, `fixtures/odds/clv`, `fixtures/settlement` |
+| Futures | `futures`, `futures/live`, `futures/odds`, `futures/odds/clv`, `futures/odds/historical`, `futures/mapping`, `futures/settlement` |
+| Media | `media/bookmakers/{slug}`, `media/categories/{category}`, `media/tournaments/{id}`, `media/participants/{id}` (redirect to the image) |
+
+Not available on our trial key (tested 2026-12-07): `fixtures/odds/parlay`, `fixtures/odds/sgp`, `futures/odds`,
+`futures/odds/clv`, `futures/odds/historical` (403 `channel_not_allowed`); `fixtures/settlement` (502 from
+OddsPapi); `futures/settlement` (422, "not yet serving results"); `periods` (404 from OddsPapi). Past matches
+can't be listed: `/fixtures` drops finished matches.
+
+```bash
+curl "http://localhost:8000/oddspapi/fixtures/live?sportId=11&bookmakers=kalshi"
+curl "http://localhost:8000/oddspapi/fixtures/odds?fixtureId=FIXTURE_ID&bookmakers=kalshi"
+curl "http://localhost:8000/oddspapi/fixtures/odds/historical?fixtureId=FIXTURE_ID&oddsIds=ODDS_ID"
+curl "http://localhost:8000/oddspapi/fixtures/odds/clv?fixtureId=FIXTURE_ID&oddsIds=ODDS_ID"
+curl "http://localhost:8000/oddspapi/fixtures/mapping?bookmaker=kalshi&bookmakerFixtureIds=KXSRBSLGAME-26DEC07RDNIMT"
 ```
 
 ### MasterContract.csv (every contract on the exchanges)
@@ -223,7 +299,8 @@ curl "http://localhost:8000/fixtures/FIXTURE_ID"          # detail: scores + lif
 
 ### Live WebSocket for the frontend
 `ws://localhost:8000/ws/live?fixture_id=<oddspapi id>` for one match, or `ws://localhost:8000/ws/live` for everything.
-Needs background jobs on (the OddsPapi stream feeds it).
+Needs background jobs on (the OddsPapi stream feeds it). For one match or contract **without** background jobs,
+use `ws://localhost:8000/ws/contract` (section 3).
 
 ```js
 const ws = new WebSocket("ws://localhost:8000/ws/live?fixture_id=FIXTURE_ID");
@@ -256,6 +333,9 @@ app/
     sportsdataio.py     SportsDataIO REST client                      ← vendor 2
   services/
     oddspapi_ws.py      OddsPapi WebSocket consumer (login filters, resume cursors)
+    contracts.py        one match / contract: ticker lookup, snapshot, history, live message shaping
+    contract_stream.py  shared per-match OddsPapi WebSocket connections for /ws/contract
+    master_contract.py  MasterContract.csv builder
     jobs.py             fixture sync, market activation, SportsDataIO linking, latency flush
     lifecycle.py        state machine rules (pure functions, unit tested)
     mapping.py          exchange id lookup + fuzzy cross-vendor matching
@@ -264,11 +344,15 @@ app/
     latency.py          latency/staleness tracker
   api/
     tags.py             Swagger section names + descriptions (OddsPapi / SportsDataIO / Backend)
-    exchanges.py        OddsPapi endpoints
+    exchanges.py        OddsPapi endpoints per exchange + MasterContract
+    contracts.py        /contracts: one match / contract (snapshot, score, history)
+    oddspapi_catalog.py /oddspapi/*: the full OddsPapi REST API (32 endpoints)
+    live.py             /ws/live and /ws/contract WebSockets
     stats.py            SportsDataIO endpoints
     vendors.py          raw passthrough for both vendors
-    fixtures.py, live.py, admin.py, health.py   our backend
+    fixtures.py, admin.py, health.py   our backend
 scripts/
+  contract_watch.py         watch one match / contract live through /ws/contract
   test_apis.py              live vendor smoke test + report
   export_openapi.py         writes docs/openapi.json
   export_endpoints_csv.py   writes docs/api_endpoints.csv
@@ -291,3 +375,4 @@ CLAUDE.md                   progress log, known issues, next steps
 | `BACKGROUND_JOBS_ENABLED` | `false` | `true` = sync, activation and WebSocket run automatically |
 | `ACTIVATION_WINDOW_HOURS` | `24` | Activate markets this long before start |
 | `DATABASE_URL` | SQLite file | `postgresql+asyncpg://…` for Postgres |
+| `CONTRACT_WS_MAX_UPSTREAMS` | `5` (default) | Matches `/ws/contract` can stream at once (OddsPapi allows 8 WebSockets per key) |

@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import json
+import logging
 import os
 import time
 from datetime import datetime, timezone
@@ -28,6 +29,8 @@ from typing import Any
 from app.providers.base import ProviderError
 from app.providers.oddspapi import OddsPapiClient
 from app.services.normalize import as_list
+
+log = logging.getLogger("app.master_contract")
 
 COLUMNS = [
     # contract identity
@@ -258,6 +261,10 @@ async def build_master_contract(client: OddsPapiClient, path: Path, exchanges: l
             final_tmp.unlink(missing_ok=True)
 
         written = sum(by_exchange.values())
+        duration = time.perf_counter() - started
+        log.info("MasterContract build done in %.1f s (%d min %02d s): %d contracts written, %d rows in file, "
+                 "%d errors -> %s", duration, int(duration // 60), int(duration % 60), written, kept + written,
+                 len(errors), path.resolve())
         return {
             "file": str(path.resolve()),
             "contracts_written_this_run": written,
@@ -267,6 +274,6 @@ async def build_master_contract(client: OddsPapiClient, path: Path, exchanges: l
             "by_sport": per_sport,
             "errors": errors[:50],
             "error_count": len(errors),
-            "duration_sec": round(time.perf_counter() - started, 1),
+            "duration_sec": round(duration, 1),
             "fetched_at_utc": fetched_at,
         }

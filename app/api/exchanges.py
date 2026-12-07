@@ -36,6 +36,8 @@ class Exchange(str, Enum):
     draftkings_predictions = "draftkings-predictions"
     betfair_exchange = "betfair-ex"
     matchbook = "matchbook"
+    fourcasters = "4casters"
+    overtime = "overtime.io"
 
 
 class Sport(int, Enum):

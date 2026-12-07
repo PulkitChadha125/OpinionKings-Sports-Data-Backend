@@ -15,7 +15,7 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 
 ## How to run / check things
 - Run: `run project.bat` → http://localhost:8000/docs. Restart after any `.env` change (`--reload` ignores `.env`).
-- Unit tests: `.venv\Scripts\python -m pytest -q` (36 tests, vendors mocked; all pass as of 2026-12-07).
+- Unit tests: `.venv\Scripts\python -m pytest -q` (44 tests, vendors mocked; all pass as of 2026-12-07).
 - One contract live vs Kalshi: `python -m scripts.contract_watch --fixture <Kalshi event ticker> [--ticker ...] [--history]`
   against a running server (background jobs not needed).
 - WebSocket continuity: `python -m scripts.ws_monitor --seconds 600 --every 30` (vendor side) and
@@ -123,8 +123,46 @@ Verified facts (live):
   price at kick-off, not the latest; a live contract has 10k-17k history rows (~2.5 MB). Not on our trial key
   (403 `channel_not_allowed`): parlay, sgp, futures odds/clv/historical. `fixtures/settlement` 502 from OddsPapi,
   `futures/settlement` 422, `periods` 404. `/fixtures` drops finished matches, so past matches can't be listed:
-  keep them in our DB. Spread/total Kalshi event tickers don't reverse-map; use the `GAME` ticker.
+  keep them in our DB. Spread/total Kalshi event tickers don't reverse-map (fixed later: we fall back to the `GAME` ticker).
 - Live test: `/ws/contract` odds arrive 150-250 ms after OddsPapi's `ts`, clocks ~150 ms.
+
+### 2026-12-07 (later): session 4b (/ws/stream, dark Swagger, Kalshi REST check)
+- REST check vs the Kalshi UI passed on Radnicki Nis v IMT (KXSRBSLGAME-26DEC07RDNIMT): score, period and clock
+  matched; RDN YES = `yes_ask`, NO = 100 - `yes_bid`. Worked example added to README. Kalshi's big "%" is last-trade
+  based and not available from OddsPapi (no trades). OddsPapi sometimes omits a near-0 contract (IMT at 1c) from
+  live odds; it is still in history. After full time `/contracts` returns `Finished` + no contracts and
+  `history?ticker=` fails ("No contract matches"); `history?odds_ids=` works. Not fixed yet.
+- **OddsPapi WS capacity (measured):** no per-connection fixture limit is documented; limits are 8 connections per
+  key, 4002 backpressure, login-only filters (changing them = reconnect). One connection with `bookmakers=[kalshi]`
+  and no sport filter: ~600 fixtures, ~320 msg/s, ~0.7 MB/s, 0 disconnects in 70 s.
+- **New `WS /ws/stream`** (`app/services/ticker_stream.py`, `app/api/live.py`): message-based subscribe /
+  unsubscribe / list / ping, tickers from any matches on one client connection, max 500 tickers per client. One
+  shared OddsPapi WS per exchange (whole exchange), routed by fixtureId to subscribers; opens on first client,
+  closes 30 s after the last. Live messages = our shaped fields + `payload` (OddsPapi payload cut to the client's
+  tickers). Optional history on subscribe. `GET /ws/stream/status`. Live test: median 146 ms odds delay.
+  Only Kalshi tested; Polymarket works the same way (`?exchange=polymarket`) but is unverified.
+- Swagger `/docs` is now a dark themed page (`app/api/docs_theme.py`; `docs_url=None` in `FastAPI(...)`).
+- Tests: 41.
+- **Stress test** (scratchpad `stress.py`, server with background jobs on): per cycle 3,000 local REST calls
+  (conc. 60, ~115 rps, all 200), 24 vendor REST calls, 100 `/ws/stream` clients (incl. 20 leaving mid-subscribe,
+  20 unsubscribing), 20 `/ws/contract`, 30 `/ws/live`. Found and fixed: (1) every subscribe made its own OddsPapi
+  REST calls -> 429s; now ticker->fixture is LRU-cached and odds snapshots are shared in flight + 1 s cache
+  (`contracts.fixture_odds_shared`); (2) the idle-close task of the shared upstream was only weakly referenced and
+  got garbage-collected mid-close ("Task was destroyed but it is pending", half-closed socket); now kept in
+  `TickerStreamManager._bg`; (3) a client leaving mid-subscribe could stay routed; `detach` now scans all fixtures;
+  (4) spread/total Kalshi tickers failed in /ws/stream; `_ticker_candidates` now adds the GAME event. After the
+  fixes: 0 errors, tasks/clients/upstreams back to idle values after every cycle, idle RSS flat (~135-155 MB; the
+  rest is `LiveHub.latest`, capped at 2000). `/health` now has a `runtime` block for this.
+- `GET /exchanges/master-contract/json` (`master_contract.query_master_contract`): the saved CSV as typed JSON with
+  filters + **cursor pagination**. Cursor = base64 JSON {v: file mtime+size, p: byte offset of the next record,
+  f: filter hash}; pages seek straight to `p` (records split on newlines outside quotes). Rebuilt file -> 409,
+  bad cursor / changed filters -> 400.
+- `/ws/stream` all-data mode (user request): a client with no subscriptions gets every message of the exchange
+  (`_Router.everything`); first subscribe switches to its tickers, unsubscribing all switches back; `all=false`
+  disables. Live: ~450 matches, ~380 msg/s. `run project.bat` uses --reload: editing code drops the user's
+  WebSocket with 1012 (service restart). Full file: 28 pages x 5000 in ~21 s, each row once. `include_total` scans
+  the whole file. Runs in a thread. Note for the user: never
+  `curl -o MasterContract.csv` inside the project folder (overwrites the file being served -> broken 64 KB file).
 
 ## Known issues / open problems (priority order)
 

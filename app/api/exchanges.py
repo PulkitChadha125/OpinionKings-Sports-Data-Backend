@@ -5,6 +5,8 @@ exchanges as "bookmakers". These endpoints wrap it so the frontend / Swagger
 users can pick an exchange from a dropdown and fetch its data.
 """
 
+import asyncio
+import csv
 from enum import Enum
 from pathlib import Path as FsPath
 
@@ -13,7 +15,8 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import get_ctx, provider_http_error
 from app.providers.base import ProviderError
-from app.services.master_contract import COLUMNS, MasterContractBusy, build_master_contract
+from app.services.master_contract import (COLUMNS, CursorError, MasterContractBusy, build_master_contract,
+                                         query_master_contract)
 from app.services.normalize import as_list, parse_oddspapi_fixture
 from app.state import AppState
 from app.api import tags
@@ -188,3 +191,49 @@ async def download_master_contract(ctx: AppState = Depends(get_ctx)):
     if not path.exists():
         raise HTTPException(404, detail="MasterContract.csv not built yet. Call POST /exchanges/master-contract")
     return FileResponse(path, media_type="text/csv", filename="MasterContract.csv")
+
+
+@router.get("/master-contract/json", summary="MasterContract.csv as JSON (filters + cursor pagination)")
+async def master_contract_json(
+    exchange: str | None = Query(None, description="Only this exchange, e.g. `kalshi`"),
+    sport_id: int | None = Query(None, description="Only this OddsPapi sport id (10 soccer, 11 basketball, 14 NFL)"),
+    fixture_id: str | None = Query(None, description="Only this OddsPapi fixture id"),
+    ticker: str | None = Query(None, description="Exchange ticker: event (`KXSRBSLGAME-26DEC07RDNIMT`), market "
+                                                 "(`KXSRBSLSPREAD-26DEC07RDNIMT`) or contract (`...-RDN`). Not case sensitive"),
+    market_type: str | None = Query(None, description="e.g. `1x2`, `spreads`, `totals`, `moneyline`"),
+    status: str | None = Query(None, pattern="^(live|upcoming)$", description="`live` or `upcoming`"),
+    active: bool | None = Query(None, description="true = only contracts open for trading"),
+    search: str | None = Query(None, description="Text in team, tournament or country name, e.g. `Radnicki`"),
+    limit: int = Query(1000, ge=1, le=5000, description="Rows per page (max 5000)"),
+    cursor: str | None = Query(None, description="`next_cursor` from the previous page. Leave empty for the first page"),
+    include_total: bool = Query(False, description="Also count every matching row (`matched_total`); reads the "
+                                                   "whole file, so ~1.5 s extra. Ask once, on the first page"),
+    ctx: AppState = Depends(get_ctx),
+):
+    """Every row of the saved `MasterContract.csv` as JSON, one page at a time, with cursor pagination.
+
+    **Getting all the data:** call without `cursor`, then call again with `cursor=<next_cursor>` (same filters)
+    until `has_more` is false / `next_cursor` is null. With `limit=5000` the full file (~140k contracts) is
+    about 28 pages; each page reads only its own part of the file, so the last page is as fast as the first.
+
+    Each row has the same columns as the CSV; numbers, true/false and the order book (`back_levels`,
+    `lay_levels`) are typed, empty cells are `null`.
+
+    Errors: `409` = the file was rebuilt (`POST /exchanges/master-contract`) after your first page; start again
+    without `cursor` so all pages come from one build. `400` = the cursor is invalid or the filters changed.
+
+    Reads the file built by `POST /exchanges/master-contract`; it does not call OddsPapi.
+    """
+    path = FsPath(ctx.settings.master_contract_path)
+    if not path.exists():
+        raise HTTPException(404, detail="MasterContract.csv not built yet. Call POST /exchanges/master-contract")
+    try:
+        return await asyncio.to_thread(query_master_contract, path, exchange=exchange, sport_id=sport_id,
+                                       fixture_id=fixture_id, ticker=ticker, market_type=market_type, status=status,
+                                       active=active, search=search, limit=limit, cursor=cursor,
+                                       include_total=include_total)
+    except CursorError as exc:
+        raise HTTPException(409 if exc.stale else 400, detail=str(exc))
+    except (KeyError, csv.Error, UnicodeDecodeError) as exc:
+        raise HTTPException(500, detail=f"MasterContract.csv is not in the expected format ({exc}); rebuild it "
+                                        f"with POST /exchanges/master-contract")

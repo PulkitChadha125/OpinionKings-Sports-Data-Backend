@@ -25,7 +25,10 @@ OPENAPI_TAGS = [
         "**Vendor 1: OddsPapi** (`https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`). Prediction-market data: "
         "matches listed on Kalshi, Polymarket, Polymarket US, ProphetX, Limitless..., live prices with order-book "
         "depth, and each exchange's own id for a match (Kalshi ticker, Polymarket slug). Sport ids: 10 soccer, "
-        "11 basketball, 14 American football, 27 cricket."},
+        "11 basketball, 14 American football, 27 cricket.\n\n"
+        "**MasterContract:** `POST /exchanges/master-contract` builds the CSV of every contract; "
+        "`GET /exchanges/master-contract` downloads it; `GET /exchanges/master-contract/json` returns it as JSON "
+        "with filters and cursor pagination."},
     {"name": ODDSPAPI_CONTRACTS, "description":
         "One match, or some of its contracts, on one exchange, shaped for checking against the exchange's own site. "
         "`{fixture}` accepts an OddsPapi fixture id (`id1000021072083178`) **or** the exchange's event ticker "
@@ -57,7 +60,17 @@ OPENAPI_TAGS = [
         "Our own database: fixtures merged from both vendors, with lifecycle state "
         "(SCHEDULED, ACTIVE, LIVE, FINISHED, ...) and the exchange markets mapped to each one."},
     {"name": BACKEND_LIVE, "description":
-        "Swagger can't open WebSockets; use `python -m scripts.contract_watch` or any WebSocket client.\n\n"
+        "Swagger can't open WebSockets; use any WebSocket client (browser JS, Postman, "
+        "`.venv\\Scripts\\python -m websockets <url>`) or `python -m scripts.contract_watch`.\n\n"
+        "**`ws://localhost:8000/ws/stream?exchange=kalshi`** (main feed). Connect once, then send "
+        "`{\"action\": \"subscribe\", \"tickers\": [\"KX...-RDN\", \"KX...GAME-...\"]}` for any tickers from any "
+        "matches; `unsubscribe`, `list` and `ping` work the same way. A market ticker = one contract, an event "
+        "ticker = the whole match. `&tickers=A,B` in the URL subscribes on connect. **Until the first subscribe "
+        "(and after unsubscribing from everything) you receive every match of the exchange** (~450 Kalshi matches, "
+        "~380 messages/s); `&all=false` turns that off. Optional `\"history\": true, \"history_limit\": 100`. Per "
+        "match: `subscribed` + `snapshot`, then live `odds` / `scores` / `clocks` / `fixtures` / `bookmakers`, each "
+        "with our fields (`ticker`, `yes_bid`, `yes_ask`, ...) and `payload` = the OddsPapi WebSocket payload. One "
+        "shared OddsPapi connection per exchange serves every client. `GET /ws/stream/status` shows it.\n\n"
         "**`ws://localhost:8000/ws/contract`**: live feed for one match or contract, no background jobs needed. "
         "Query: `fixture` (OddsPapi id or exchange event ticker), `exchange` (default `kalshi`), `ticker` and/or "
         "`odds_ids` (only these contracts), `history=true` (send every past price change first; needs `ticker` or "
@@ -65,7 +78,7 @@ OPENAPI_TAGS = [
         "`history_complete`, then live `odds` / `scores` / `clocks` / `fixtures` / `bookmakers`, and `heartbeat` "
         "every 25 s.\n\n"
         "**`ws://localhost:8000/ws/live`**: everything from the background stream "
-        "(needs `BACKGROUND_JOBS_ENABLED=true`). `GET /ws/contract/status` lists open contract streams."},
+        "(needs `BACKGROUND_JOBS_ENABLED=true`). `GET /ws/contract/status` lists open contract streams. All work without background jobs except `/ws/live`."},
     {"name": BACKEND_ADMIN, "description": "Trigger the background jobs by hand."},
     {"name": BACKEND_HEALTH, "description": "Service status, key configuration and per-vendor latency metrics."},
 ]

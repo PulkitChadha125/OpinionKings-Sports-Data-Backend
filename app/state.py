@@ -11,6 +11,7 @@ from app.services.contract_stream import ContractStreamManager
 from app.services.latency import LatencyTracker
 from app.services.live_hub import LiveHub
 from app.services.oddspapi_ws import OddsPapiStream
+from app.services.ticker_stream import TickerStreamManager
 
 
 @dataclass
@@ -24,5 +25,6 @@ class AppState:
     oddspapi: OddsPapiClient
     sportsdataio: SportsDataIOClient
     contract_streams: ContractStreamManager
+    ticker_streams: TickerStreamManager
     stream: OddsPapiStream | None = None
     tasks: list[asyncio.Task] = field(default_factory=list)

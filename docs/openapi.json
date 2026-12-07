@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpinionKings Sports Data Backend",
-    "description": "\nSports data and prediction-market backend for **OpinionKings**. It uses two vendors; each has its own\nsection below, followed by the endpoints for our own data.\n\n---\n\n## 1. OddsPapi: prediction-market exchanges\nBase URL `https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`, 14-day B2B trial.\nProvides fixtures, live status, scores, **odds with order-book depth**, and each exchange's own id for a match.\nExchanges: `kalshi`, `polymarket`, `polymarket.us`, `prophetx`, `limitless-ex` (also on the trial:\n`betfair-ex`, `matchbook`, `4casters`, `overtime.io`, `draftkings-predictions`).\nSport ids: 10 soccer, 11 basketball, 14 American football, **27 cricket**.\n\n1. `GET /exchanges/sports`: every sport and its id.\n2. `GET /exchanges/kalshi/fixtures?sport_id=10&status=upcoming`: matches listed on Kalshi.\n3. `GET /exchanges/kalshi/fixtures/{fixture_id}/odds`: live prices for one match.\n4. `GET /exchanges/kalshi/mapping?fixture_ids={fixture_id}`: Kalshi's own ticker for that match.\n5. `GET /contracts/KXSRBSLGAME-26DEC07RDNIMT?exchange=kalshi`: one match by Kalshi ticker (or OddsPapi id):\n   live score, clock and every contract with Yes bid/ask, ready to compare with kalshi.com.\n6. `GET /contracts/{fixture}/history?ticker={market ticker}`: every past price change + opening/closing price.\n7. `WS ws://localhost:8000/ws/contract?fixture=...&ticker=...&history=true`: live feed of that contract\n   (snapshot, optional full history, then live odds/scores/clock). Swagger can't open WebSockets: run\n   `python -m scripts.contract_watch`.\n8. `GET /oddspapi/...`: the **whole OddsPapi API** (32 endpoints: reference data, fixtures, odds, historical\n   odds, CLV, settlement, futures, media) with the same paths and parameters as https://docs.oddspapi.io.\n   No key needed in your calls; the server adds it.\n\n## 2. SportsDataIO: scores and stats\nBase URL `https://api.sportsdata.io`, key `SPORTSDATAIO_API_KEY` (**not configured yet**; the endpoints return 503).\nProvides schedules, live and final scores, box scores, lineups and injuries. The free trial covers soccer for\nUEFA Champions League (competition 3) only, plus NBA/MLB/NHL.\n\n1. `GET /stats/soccer/games?competition=3&day=YYYY-MM-DD`\n2. `GET /stats/soccer/box-scores?day=YYYY-MM-DD`\n3. `GET /stats/nba/games?day=YYYY-MM-DD`\n4. `GET /vendors/sportsdataio/{path}`: any other SportsDataIO endpoint, untouched.\n\n## 3. Our backend\n* `GET /fixtures?lifecycle=ACTIVE`: matches whose markets were activated (24 h before start).\n* `WS /ws/live?fixture_id=...`: real-time scores, odds and lifecycle updates from the background stream\n  (needs `BACKGROUND_JOBS_ENABLED=true`). `WS /ws/contract` (above) works without it.\n* `POST /admin/*`: run the background jobs by hand.\n",
+    "description": "\nSports data and prediction-market backend for **OpinionKings**. It uses two vendors; each has its own\nsection below, followed by the endpoints for our own data.\n\n---\n\n## 1. OddsPapi: prediction-market exchanges\nBase URL `https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`, 14-day B2B trial.\nProvides fixtures, live status, scores, **odds with order-book depth**, and each exchange's own id for a match.\nExchanges: `kalshi`, `polymarket`, `polymarket.us`, `prophetx`, `limitless-ex` (also on the trial:\n`betfair-ex`, `matchbook`, `4casters`, `overtime.io`, `draftkings-predictions`).\nSport ids: 10 soccer, 11 basketball, 14 American football, **27 cricket**.\n\n1. `GET /exchanges/sports`: every sport and its id.\n2. `GET /exchanges/kalshi/fixtures?sport_id=10&status=upcoming`: matches listed on Kalshi.\n3. `GET /exchanges/kalshi/fixtures/{fixture_id}/odds`: live prices for one match.\n4. `GET /exchanges/kalshi/mapping?fixture_ids={fixture_id}`: Kalshi's own ticker for that match.\n5. `GET /contracts/KXSRBSLGAME-26DEC07RDNIMT?exchange=kalshi`: one match by Kalshi ticker (or OddsPapi id):\n   live score, clock and every contract with Yes bid/ask, ready to compare with kalshi.com.\n6. `GET /contracts/{fixture}/history?ticker={market ticker}`: every past price change + opening/closing price.\n7. `WS ws://localhost:8000/ws/contract?fixture=...&ticker=...&history=true`: live feed of that contract\n   (snapshot, optional full history, then live odds/scores/clock). Swagger can't open WebSockets: run\n   `python -m scripts.contract_watch`.\n8. `WS ws://localhost:8000/ws/stream?exchange=kalshi`, then send `{\"action\": \"subscribe\", \"tickers\": [...]}`:\n   live feed of any tickers from any matches on one connection (subscribe / unsubscribe / list / ping).\n9. `GET /oddspapi/...`: the **whole OddsPapi API** (32 endpoints: reference data, fixtures, odds, historical\n   odds, CLV, settlement, futures, media) with the same paths and parameters as https://docs.oddspapi.io.\n   No key needed in your calls; the server adds it.\n10. `POST /exchanges/master-contract`: build `MasterContract.csv` (every contract on the exchanges, ~5 min).\n11. `GET /exchanges/master-contract/json?limit=5000`: that file as JSON with filters and **cursor pagination**:\n    pass `next_cursor` back as `cursor` until `has_more` is false (whole file = ~28 pages).\n\n## 2. SportsDataIO: scores and stats\nBase URL `https://api.sportsdata.io`, key `SPORTSDATAIO_API_KEY` (**not configured yet**; the endpoints return 503).\nProvides schedules, live and final scores, box scores, lineups and injuries. The free trial covers soccer for\nUEFA Champions League (competition 3) only, plus NBA/MLB/NHL.\n\n1. `GET /stats/soccer/games?competition=3&day=YYYY-MM-DD`\n2. `GET /stats/soccer/box-scores?day=YYYY-MM-DD`\n3. `GET /stats/nba/games?day=YYYY-MM-DD`\n4. `GET /vendors/sportsdataio/{path}`: any other SportsDataIO endpoint, untouched.\n\n## 3. Our backend\n* `GET /fixtures?lifecycle=ACTIVE`: matches whose markets were activated (24 h before start).\n* `WS /ws/live?fixture_id=...`: real-time scores, odds and lifecycle updates from the background stream\n  (needs `BACKGROUND_JOBS_ENABLED=true`). `WS /ws/contract` (above) works without it.\n* `POST /admin/*`: run the background jobs by hand.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -394,6 +394,227 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/exchanges/master-contract/json": {
+      "get": {
+        "tags": [
+          "OddsPapi - Exchanges, fixtures & odds"
+        ],
+        "summary": "MasterContract.csv as JSON (filters + cursor pagination)",
+        "description": "Every row of the saved `MasterContract.csv` as JSON, one page at a time, with cursor pagination.\n\n**Getting all the data:** call without `cursor`, then call again with `cursor=<next_cursor>` (same filters)\nuntil `has_more` is false / `next_cursor` is null. With `limit=5000` the full file (~140k contracts) is\nabout 28 pages; each page reads only its own part of the file, so the last page is as fast as the first.\n\nEach row has the same columns as the CSV; numbers, true/false and the order book (`back_levels`,\n`lay_levels`) are typed, empty cells are `null`.\n\nErrors: `409` = the file was rebuilt (`POST /exchanges/master-contract`) after your first page; start again\nwithout `cursor` so all pages come from one build. `400` = the cursor is invalid or the filters changed.\n\nReads the file built by `POST /exchanges/master-contract`; it does not call OddsPapi.",
+        "operationId": "master_contract_json_exchanges_master_contract_json_get",
+        "parameters": [
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this exchange, e.g. `kalshi`",
+              "title": "Exchange"
+            },
+            "description": "Only this exchange, e.g. `kalshi`"
+          },
+          {
+            "name": "sport_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this OddsPapi sport id (10 soccer, 11 basketball, 14 NFL)",
+              "title": "Sport Id"
+            },
+            "description": "Only this OddsPapi sport id (10 soccer, 11 basketball, 14 NFL)"
+          },
+          {
+            "name": "fixture_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this OddsPapi fixture id",
+              "title": "Fixture Id"
+            },
+            "description": "Only this OddsPapi fixture id"
+          },
+          {
+            "name": "ticker",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exchange ticker: event (`KXSRBSLGAME-26DEC07RDNIMT`), market (`KXSRBSLSPREAD-26DEC07RDNIMT`) or contract (`...-RDN`). Not case sensitive",
+              "title": "Ticker"
+            },
+            "description": "Exchange ticker: event (`KXSRBSLGAME-26DEC07RDNIMT`), market (`KXSRBSLSPREAD-26DEC07RDNIMT`) or contract (`...-RDN`). Not case sensitive"
+          },
+          {
+            "name": "market_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "e.g. `1x2`, `spreads`, `totals`, `moneyline`",
+              "title": "Market Type"
+            },
+            "description": "e.g. `1x2`, `spreads`, `totals`, `moneyline`"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(live|upcoming)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`live` or `upcoming`",
+              "title": "Status"
+            },
+            "description": "`live` or `upcoming`"
+          },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true = only contracts open for trading",
+              "title": "Active"
+            },
+            "description": "true = only contracts open for trading"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text in team, tournament or country name, e.g. `Radnicki`",
+              "title": "Search"
+            },
+            "description": "Text in team, tournament or country name, e.g. `Radnicki`"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "description": "Rows per page (max 5000)",
+              "default": 1000,
+              "title": "Limit"
+            },
+            "description": "Rows per page (max 5000)"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` from the previous page. Leave empty for the first page",
+              "title": "Cursor"
+            },
+            "description": "`next_cursor` from the previous page. Leave empty for the first page"
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also count every matching row (`matched_total`); reads the whole file, so ~1.5 s extra. Ask once, on the first page",
+              "default": false,
+              "title": "Include Total"
+            },
+            "description": "Also count every matching row (`matched_total`); reads the whole file, so ~1.5 s extra. Ask once, on the first page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -3902,6 +4123,26 @@
         }
       }
     },
+    "/ws/stream/status": {
+      "get": {
+        "tags": [
+          "Backend - Live WebSocket"
+        ],
+        "summary": "Open /ws/stream upstream connections",
+        "description": "One entry per exchange: connected clients, matches and tickers followed, OddsPapi connection state.",
+        "operationId": "stream_status_ws_stream_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/sync-fixtures": {
       "post": {
         "tags": [
@@ -4581,7 +4822,7 @@
   "tags": [
     {
       "name": "OddsPapi - Exchanges, fixtures & odds",
-      "description": "**Vendor 1: OddsPapi** (`https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`). Prediction-market data: matches listed on Kalshi, Polymarket, Polymarket US, ProphetX, Limitless..., live prices with order-book depth, and each exchange's own id for a match (Kalshi ticker, Polymarket slug). Sport ids: 10 soccer, 11 basketball, 14 American football, 27 cricket."
+      "description": "**Vendor 1: OddsPapi** (`https://v5.oddspapi.io`, key `ODDSPAPI_API_KEY`). Prediction-market data: matches listed on Kalshi, Polymarket, Polymarket US, ProphetX, Limitless..., live prices with order-book depth, and each exchange's own id for a match (Kalshi ticker, Polymarket slug). Sport ids: 10 soccer, 11 basketball, 14 American football, 27 cricket.\n\n**MasterContract:** `POST /exchanges/master-contract` builds the CSV of every contract; `GET /exchanges/master-contract` downloads it; `GET /exchanges/master-contract/json` returns it as JSON with filters and cursor pagination."
     },
     {
       "name": "OddsPapi - Contracts: one match on one exchange (check against Kalshi)",
@@ -4629,7 +4870,7 @@
     },
     {
       "name": "Backend - Live WebSocket",
-      "description": "Swagger can't open WebSockets; use `python -m scripts.contract_watch` or any WebSocket client.\n\n**`ws://localhost:8000/ws/contract`**: live feed for one match or contract, no background jobs needed. Query: `fixture` (OddsPapi id or exchange event ticker), `exchange` (default `kalshi`), `ticker` and/or `odds_ids` (only these contracts), `history=true` (send every past price change first; needs `ticker` or `odds_ids`), `history_limit` (last N changes per contract). Messages: `subscribed`, `snapshot`, `history`, `history_complete`, then live `odds` / `scores` / `clocks` / `fixtures` / `bookmakers`, and `heartbeat` every 25 s.\n\n**`ws://localhost:8000/ws/live`**: everything from the background stream (needs `BACKGROUND_JOBS_ENABLED=true`). `GET /ws/contract/status` lists open contract streams."
+      "description": "Swagger can't open WebSockets; use any WebSocket client (browser JS, Postman, `.venv\\Scripts\\python -m websockets <url>`) or `python -m scripts.contract_watch`.\n\n**`ws://localhost:8000/ws/stream?exchange=kalshi`** (main feed). Connect once, then send `{\"action\": \"subscribe\", \"tickers\": [\"KX...-RDN\", \"KX...GAME-...\"]}` for any tickers from any matches; `unsubscribe`, `list` and `ping` work the same way. A market ticker = one contract, an event ticker = the whole match. `&tickers=A,B` in the URL subscribes on connect. **Until the first subscribe (and after unsubscribing from everything) you receive every match of the exchange** (~450 Kalshi matches, ~380 messages/s); `&all=false` turns that off. Optional `\"history\": true, \"history_limit\": 100`. Per match: `subscribed` + `snapshot`, then live `odds` / `scores` / `clocks` / `fixtures` / `bookmakers`, each with our fields (`ticker`, `yes_bid`, `yes_ask`, ...) and `payload` = the OddsPapi WebSocket payload. One shared OddsPapi connection per exchange serves every client. `GET /ws/stream/status` shows it.\n\n**`ws://localhost:8000/ws/contract`**: live feed for one match or contract, no background jobs needed. Query: `fixture` (OddsPapi id or exchange event ticker), `exchange` (default `kalshi`), `ticker` and/or `odds_ids` (only these contracts), `history=true` (send every past price change first; needs `ticker` or `odds_ids`), `history_limit` (last N changes per contract). Messages: `subscribed`, `snapshot`, `history`, `history_complete`, then live `odds` / `scores` / `clocks` / `fixtures` / `bookmakers`, and `heartbeat` every 25 s.\n\n**`ws://localhost:8000/ws/live`**: everything from the background stream (needs `BACKGROUND_JOBS_ENABLED=true`). `GET /ws/contract/status` lists open contract streams. All work without background jobs except `/ws/live`."
     },
     {
       "name": "Backend - Admin jobs",

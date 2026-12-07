@@ -4,6 +4,7 @@ import asyncio
 import time
 
 import httpx
+import pytest
 
 from app.services import contracts as svc
 from app.services.master_contract import _market_cache
@@ -37,6 +38,13 @@ ODDS = {
 MARKETS = [{"marketId": 101, "marketName": "Full Time Result", "marketType": "1x2", "handicap": 0.0,
             "outcomes": [{"outcomeId": 101, "outcomeName": "1"}, {"outcomeId": 102, "outcomeName": "X"},
                          {"outcomeId": 103, "outcomeName": "2"}]}]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_caches():
+    svc.clear_caches()  # ticker->fixture and odds-snapshot caches are module-level
+    yield
+    svc.clear_caches()
 
 
 def _mock_vendor(respx_mock):
@@ -194,3 +202,141 @@ def test_ws_contract_bad_input(app_client):
         assert m["type"] == "error" and "Unknown exchange" in m["message"]
     with app_client.websocket_connect("/ws/contract") as ws:
         assert ws.receive_json()["type"] == "error"
+
+
+# --- /ws/stream (subscribe to tickers by message) -------------------------------------------------------
+
+class FakeExchangeStream:
+    """Stands in for the whole-exchange OddsPapi WebSocket: updates for our match and for another one."""
+
+    def __init__(self, url, api_key, channels, tracker, hub, filters=None, **kw):
+        self.hub, self.filters = hub, filters or {}
+
+    async def run(self):
+        assert self.filters == {"bookmakers": ["kalshi"]}  # no sport / fixture filter: the whole exchange
+        while True:
+            now = time.time() * 1000
+            self.hub.publish(f"fixture:{FID}", {"type": "odds", "fixtureId": FID, "ts": now,
+                                                "payload": {"fixtureId": FID, "odds": ODDS["odds"]}})
+            self.hub.publish("fixture:idOTHER", {"type": "odds", "fixtureId": "idOTHER", "ts": now,
+                                                 "payload": {"fixtureId": "idOTHER", "odds": {"kalshi": {
+                                                     "idOTHER:kalshi:101:0": {**_outcome(101, "XYZ", 0.5, 0.5),
+                                                                              "bookmakerOutcomeId": "KXOTHER-XYZ:yes"}}}}})
+            self.hub.publish(f"fixture:{FID}", {"type": "clocks", "fixtureId": FID, "ts": now,
+                                                "payload": {"fixtureId": FID, "clock": {"currentTime": "60:00"}}})
+            await asyncio.sleep(0.05)
+
+    def status(self):
+        return {"connected": True}
+
+
+def _until(ws, wanted: str, limit: int = 40) -> dict:
+    for _ in range(limit):
+        m = ws.receive_json()
+        if m["type"] == wanted:
+            return m
+    raise AssertionError(f"no {wanted} message")
+
+
+def test_ws_stream_subscribe_filter_unsubscribe(respx_mock, app_client):
+    _mock_vendor(respx_mock)
+    mgr = app_client.app.state.ctx.ticker_streams
+    mgr._factory, mgr.idle_close_sec = FakeExchangeStream, 0.05
+    with app_client.websocket_connect("/ws/stream?all=false") as ws:
+        assert ws.receive_json()["mode"] == "idle"
+        ws.send_json({"action": "subscribe", "tickers": [f"{EV}-rdn"]})
+        sub = _until(ws, "subscribed")
+        assert sub["fixtureId"] == FID and sub["tickers"] == [f"{EV}-RDN"] and sub["event_ticker"] == EV
+        snap = _until(ws, "snapshot")
+        assert [c["ticker"] for c in snap["contracts"]] == [f"{EV}-RDN"]
+        odds = _until(ws, "odds")
+        assert odds["fixtureId"] == FID  # the other match is never sent
+        assert [c["ticker"] for c in odds["contracts"]] == [f"{EV}-RDN"]
+        assert list(odds["payload"]["odds"]["kalshi"]) == [f"{FID}:kalshi:101:0"]  # raw OddsPapi entry, cut down
+        assert _until(ws, "clocks")["payload"]["clock"] == {"currentTime": "60:00"}
+
+        ws.send_json({"action": "subscribe", "tickers": [f"{EV}-TIE"]})
+        assert _until(ws, "subscribed")["match_tickers"] == [f"{EV}-RDN", f"{EV}-TIE"]
+        st = app_client.get("/ws/stream/status").json()["exchanges"]["kalshi"]
+        assert st["clients"] == 1 and st["fixtures_followed"] == 1 and st["tickers_followed"] == 2
+
+        ws.send_json({"action": "unsubscribe", "tickers": [f"{EV}-RDN", f"{EV}-TIE", "NOPE"]})
+        un = _until(ws, "unsubscribed")
+        assert un["remaining"] == 0 and un["not_subscribed"] == ["NOPE"]
+        ws.send_json({"action": "list"})
+        assert _until(ws, "subscriptions")["matches"] == []
+        ws.send_json({"action": "dance"})
+        assert _until(ws, "error")["message"].startswith("Send JSON")
+    for _ in range(60):  # the shared upstream closes once idle
+        if not app_client.get("/ws/stream/status").json()["exchanges"]:
+            break
+        time.sleep(0.05)
+    assert app_client.get("/ws/stream/status").json()["exchanges"] == {}
+
+
+def test_ws_stream_sends_everything_until_subscribed(respx_mock, app_client):
+    _mock_vendor(respx_mock)
+    mgr = app_client.app.state.ctx.ticker_streams
+    mgr._factory, mgr.idle_close_sec = FakeExchangeStream, 0.05
+    with app_client.websocket_connect("/ws/stream") as ws:
+        assert ws.receive_json()["mode"] == "all"
+        fixtures = set()
+        for _ in range(30):  # both matches arrive, with every contract of ours
+            m = ws.receive_json()
+            if m["type"] == "odds":
+                fixtures.add(m["fixtureId"])
+                if m["fixtureId"] == FID:
+                    assert len(m["contracts"]) == 3 and m["event_ticker"] is None
+        assert fixtures == {FID, "idOTHER"}
+        assert app_client.get("/ws/stream/status").json()["exchanges"]["kalshi"]["clients_receiving_all"] == 1
+
+        ws.send_json({"action": "subscribe", "tickers": [f"{EV}-RDN"]})
+        _until(ws, "snapshot", limit=200)
+        for _ in range(30):  # now only the subscribed ticker
+            m = ws.receive_json()
+            if m["type"] == "odds":
+                assert m["fixtureId"] == FID and [c["ticker"] for c in m["contracts"]] == [f"{EV}-RDN"]
+        assert app_client.get("/ws/stream/status").json()["exchanges"]["kalshi"]["clients_receiving_all"] == 0
+
+        ws.send_json({"action": "unsubscribe", "tickers": [f"{EV}-RDN"]})
+        assert _until(ws, "unsubscribed", limit=200)["mode"] == "all"
+        assert app_client.get("/ws/stream/status").json()["exchanges"]["kalshi"]["clients_receiving_all"] == 1
+
+
+def test_ws_stream_bad_exchange(app_client):
+    with app_client.websocket_connect("/ws/stream?exchange=nope") as ws:
+        assert "Unknown exchange" in ws.receive_json()["message"]
+
+
+def test_ticker_router_sends_each_match_to_its_own_clients():
+    from app.services.ticker_stream import Session, _Router
+    r, a, b = _Router(), Session("kalshi"), Session("kalshi")
+    r.by_fixture["f1"].add(a)
+    r.by_fixture["f2"].add(b)
+    r.publish("fixture:f1", {"fixtureId": "f1"})
+    r.publish("fixture:f3", {"fixtureId": "f3"})
+    assert a.queue.qsize() == 1 and b.queue.qsize() == 0 and r.messages == 2 and r.routed == 1
+
+
+def test_odds_snapshot_shared_between_concurrent_callers():
+    calls = []
+
+    class Client:
+        async def fixture_odds(self, fid, bookmakers=None):
+            calls.append(fid)
+            await asyncio.sleep(0.05)
+            return {"fixtureId": fid}
+
+    async def run():
+        c = Client()
+        res = await asyncio.gather(*(svc.fixture_odds_shared(c, "f1", "kalshi") for _ in range(50)))
+        again = await svc.fixture_odds_shared(c, "f1", "kalshi")  # within ODDS_CACHE_SEC
+        return res, again
+    res, again = asyncio.run(run())
+    assert len(calls) == 1 and all(r == {"fixtureId": "f1"} for r in res) and again == {"fixtureId": "f1"}
+
+
+def test_kalshi_spread_and_total_tickers_fall_back_to_game_event():
+    assert svc._ticker_candidates("KXSAUDIPLSPREAD-26DEC07ABHAKH-ABH2", "kalshi")[-1] == "KXSAUDIPLGAME-26DEC07ABHAKH"
+    assert svc._ticker_candidates("kxsrbsltotal-26dec07rdnimt-6", "kalshi")[-1] == "KXSRBSLGAME-26DEC07RDNIMT"
+    assert "GAME" not in "".join(svc._ticker_candidates("0xabc-spread", "polymarket"))

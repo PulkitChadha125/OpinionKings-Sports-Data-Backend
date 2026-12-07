@@ -17,7 +17,11 @@ exchanges/sports already in the file are kept. `replace_all=True` rewrites the w
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import csv
+import hashlib
+import io
 import json
 import logging
 import os
@@ -277,3 +281,170 @@ async def build_master_contract(client: OddsPapiClient, path: Path, exchanges: l
             "duration_sec": round(duration, 1),
             "fetched_at_utc": fetched_at,
         }
+
+
+# --- reading the saved file as JSON (GET /exchanges/master-contract/json) ---------------------------------
+
+_INT_COLS = {"sport_id", "tournament_id", "status_id", "market_id", "outcome_id", "player_id"}
+_FLOAT_COLS = {"handicap", "price", "implied_probability", "limit", "best_back_price", "best_back_cents",
+               "best_back_size", "best_lay_price", "best_lay_cents", "best_lay_size"}
+_BOOL_COLS = {"fixture_has_odds", "stale_odds", "suspended", "player_prop", "active", "market_active", "main_line"}
+_JSON_COLS = {"back_levels", "lay_levels"}
+
+
+def _typed(row: dict) -> dict:
+    out = {}
+    for k, v in row.items():
+        if v == "" or v is None:
+            out[k] = None
+        elif k in _INT_COLS:
+            try:
+                out[k] = int(float(v))
+            except ValueError:
+                out[k] = v
+        elif k in _FLOAT_COLS:
+            try:
+                out[k] = float(v)
+            except ValueError:
+                out[k] = v
+        elif k in _BOOL_COLS:
+            out[k] = v == "True"
+        elif k in _JSON_COLS:
+            try:
+                out[k] = json.loads(v)
+            except ValueError:
+                out[k] = v
+        else:
+            out[k] = v
+    return out
+
+
+class CursorError(ValueError):
+    """Bad cursor (400) or a cursor from an older build of the file (409, `stale=True`)."""
+
+    def __init__(self, message: str, stale: bool = False):
+        super().__init__(message)
+        self.stale = stale
+
+
+def _file_version(path: Path) -> str:
+    st = path.stat()
+    return f"{st.st_mtime_ns:x}-{st.st_size:x}"
+
+
+def _encode_cursor(data: dict) -> str:
+    return base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> dict:
+    try:
+        data = json.loads(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        if not isinstance(data, dict) or not isinstance(data.get("p"), int):
+            raise ValueError
+        return data
+    except (ValueError, TypeError, binascii.Error):
+        raise CursorError("Invalid cursor: pass `next_cursor` from the previous response unchanged")
+
+
+def _records(fh, start: int):
+    """(record bytes, start offset, end offset) for each CSV record from `start` (binary file).
+    A record ends at a newline outside quotes, so quoted fields with newlines stay whole."""
+    fh.seek(start)
+    pos, buf, rec_start = start, b"", start
+    for line in fh:
+        if not buf:
+            rec_start = pos
+        buf += line
+        pos += len(line)
+        if buf.count(b'"') % 2:
+            continue
+        yield buf, rec_start, pos
+        buf = b""
+
+
+def _parse(record: bytes) -> list[str]:
+    return next(csv.reader(io.StringIO(record.decode("utf-8"), newline="")), [])
+
+
+def query_master_contract(path: Path, *, exchange: str | None = None, sport_id: int | None = None,
+                          fixture_id: str | None = None, ticker: str | None = None, market_type: str | None = None,
+                          status: str | None = None, active: bool | None = None, search: str | None = None,
+                          limit: int = 1000, cursor: str | None = None, include_total: bool = False) -> dict:
+    """One page of typed rows from the saved CSV, with cursor pagination.
+
+    The cursor holds the byte offset where the next page starts, the file version and the filters, so each page
+    reads only its own part of the file (any page of 5,000 rows takes about the same time) and a file rebuilt
+    between pages is detected (CursorError stale) instead of mixing two builds. Run it in a thread."""
+    filters = {"exchange": exchange, "sport_id": sport_id, "fixture_id": fixture_id, "ticker": ticker,
+               "market_type": market_type, "status": status, "active": active, "search": search}
+    fkey = hashlib.sha1(json.dumps(filters, sort_keys=True).encode()).hexdigest()[:12]
+    version = _file_version(path)
+    t = (ticker or "").strip().upper()
+    q = (search or "").strip().lower()
+    st = (status or "").strip().lower()
+
+    def keep(r: dict) -> bool:
+        if exchange and r["exchange"] != exchange:
+            return False
+        if sport_id is not None and r["sport_id"] != str(sport_id):
+            return False
+        if fixture_id and r["fixture_id"] != fixture_id:
+            return False
+        if market_type and r["market_type"] != market_type:
+            return False
+        if active is not None and (r["active"] == "True") != active:
+            return False
+        if st == "live" and r["status_name"].lower() != "live":
+            return False
+        if st == "upcoming" and r["status_name"].lower() == "live":
+            return False
+        if t and t not in (r["bookmaker_fixture_id"].upper(), r["bookmaker_market_id"].upper(),
+                           r["bookmaker_outcome_id"].upper().split(":", 1)[0]):
+            return False
+        if q and q not in f'{r["home"]} {r["away"]} {r["tournament_name"]} {r["category_name"]}'.lower():
+            return False
+        return True
+
+    rows: list[dict] = []
+    next_pos: int | None = None
+    total: int | None = None
+    with path.open("rb") as fh:
+        first = next(_records(fh, 0), None)
+        if first is None:
+            raise CursorError("MasterContract.csv is empty; rebuild it")
+        header = [h.lstrip("﻿") for h in _parse(first[0])]
+        data_start = first[2]
+        if cursor:
+            c = _decode_cursor(cursor)
+            if c.get("v") != version:
+                raise CursorError("MasterContract.csv was rebuilt after this cursor was made; start again "
+                                  "without `cursor`", stale=True)
+            if c.get("f") != fkey:
+                raise CursorError("The filters changed; a cursor only works with the filters it was made with")
+            start = c["p"]
+        else:
+            start = data_start
+        for rec, rec_start, _ in _records(fh, start):
+            values = _parse(rec)
+            if len(values) != len(header):
+                continue
+            r = dict(zip(header, values))
+            if not keep(r):
+                continue
+            if len(rows) == limit:  # one more match exists: the next page starts here
+                next_pos = rec_start
+                break
+            rows.append(_typed(r))
+        if include_total:
+            total = sum(1 for rec, _, _ in _records(fh, data_start)
+                        if (v := _parse(rec)) and len(v) == len(header) and keep(dict(zip(header, v))))
+    stat = path.stat()
+    return {
+        "file": str(path), "file_version": version, "file_size_mb": round(stat.st_size / 1e6, 1),
+        "file_updated_utc": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+        "filters": {k: v for k, v in filters.items() if v is not None},
+        "limit": limit, "returned": len(rows), "has_more": next_pos is not None,
+        "next_cursor": _encode_cursor({"v": version, "p": next_pos, "f": fkey}) if next_pos is not None else None,
+        **({"matched_total": total} if include_total else {}),
+        "rows": rows,
+    }

@@ -1,7 +1,11 @@
+import asyncio
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 
 from app.api.deps import get_ctx
+from app.services import contracts as contracts_svc
+from app.services.master_contract import _market_cache
 from app.models import LatencySummary
 from app.state import AppState
 from app.api import tags
@@ -19,6 +23,19 @@ async def health(ctx: AppState = Depends(get_ctx)):
             "sportsdataio": {"configured": ctx.sportsdataio.configured},
         },
         "live_subscribers": ctx.hub.subscriber_count,
+        # leak watch: these should fall back to their idle values when clients leave
+        "runtime": {
+            "asyncio_tasks": len(asyncio.all_tasks()),
+            "ws_stream_clients": sum(f["clients"] for f in ctx.ticker_streams.status()["exchanges"].values()),
+            "ws_stream_upstreams": len(ctx.ticker_streams.status()["exchanges"]),
+            "ws_contract_upstreams": len(ctx.contract_streams.status()["upstreams"]),
+            # bounded caches (they fill up to their cap, then stay flat)
+            "live_hub_snapshots": len(ctx.hub.latest),
+            "latency_keys": len(ctx.tracker._window),
+            "odds_cache": len(contracts_svc._odds_cache),
+            "fixture_id_cache": len(contracts_svc._fixture_ids),
+            "market_catalogue_sports": len(_market_cache),
+        },
     }
 
 

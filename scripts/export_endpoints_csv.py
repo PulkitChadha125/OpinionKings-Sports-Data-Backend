@@ -93,6 +93,7 @@ def main() -> None:
             ("GET", "/fixtures/{fixture_id}"): [({"fixture_id": fid}, {})],
             ("GET", "/vendors/oddspapi/{path}"): [({"path": "fixtures/today"}, {"sportId": 10})],
             # contracts (one match on one exchange)
+            ("GET", "/exchanges/master-contract/json"): [({}, {"exchange": "kalshi", "limit": 2})],
             ("GET", "/contracts/lookup"): [({}, {"ticker": event or fid, "exchange": "kalshi"})],
             ("GET", "/contracts/{fixture}"): [({"fixture": event or fid}, {"exchange": "kalshi"}),
                                               ({"fixture": event or fid}, {"ticker": market_ticker})],
@@ -191,6 +192,24 @@ def main() -> None:
         "Example response": '{"type": "odds", "fixtureId": "' + fid + '", "ts": 1796650293710, "delay_ms": 160, '
                             '"contracts": [{"ticker": "' + str(market_ticker) + '", "yes_bid": 0.8, "yes_ask": 0.81, '
                             '"back_size": 1746.8, ...}]}',
+    })
+
+    rows.append({
+        "Group": "live", "Method": "WEBSOCKET", "Endpoint": "/ws/stream",
+        "Description": "Live feed for any exchange tickers from any matches on one connection. Send "
+                       '{"action": "subscribe", "tickers": [...]} / unsubscribe / list / ping. One shared OddsPapi '
+                       "WebSocket per exchange; each client gets only its tickers (no background jobs needed).",
+        "Parameters": "exchange (default kalshi); tickers (optional comma list to subscribe on connect). Messages "
+                      "sent: subscribe {tickers, history, history_limit}, unsubscribe {tickers}, list, ping",
+        "Example request": 'ws://localhost:8000/ws/stream?exchange=kalshi  then send '
+                           '{"action": "subscribe", "tickers": ["' + str(market_ticker) + '"]}',
+        "HTTP status": "101",
+        "Response fields": "messages: welcome, subscribed, snapshot, history, history_complete, odds, scores, clocks, "
+                           "fixtures, bookmakers, unsubscribed, subscriptions, pong, heartbeat, error. Live messages "
+                           "carry our fields plus payload = the OddsPapi WebSocket payload for those tickers",
+        "Example response": '{"type": "odds", "fixtureId": "' + fid + '", "event_ticker": "' + str(event) + '", '
+                            '"delay_ms": 146, "contracts": [{"ticker": "' + str(market_ticker) + '", "yes_bid": 0.41, '
+                            '"yes_ask": 0.42, ...}], "payload": {"fixtureId": "' + fid + '", "odds": {"kalshi": {...}}}}',
     })
 
     OUT.parent.mkdir(exist_ok=True)

@@ -6,7 +6,7 @@ import httpx
 from fastapi import FastAPI
 from sqlalchemy import select
 
-from app.api import admin, contracts, exchanges, fixtures, health, live, oddspapi_catalog, stats, vendors
+from app.api import admin, contracts, docs_theme, exchanges, fixtures, health, live, oddspapi_catalog, stats, vendors
 from app.api.tags import OPENAPI_TAGS
 from app.config import get_settings
 from app.db import create_tables, make_engine, make_session_factory
@@ -19,6 +19,7 @@ from app.services.latency import LatencyTracker
 from app.services.live_hub import LiveHub
 from app.services.normalize import extract_result_score, parse_oddspapi_fixture
 from app.services.oddspapi_ws import OddsPapiStream
+from app.services.ticker_stream import TickerStreamManager
 from app.state import AppState
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -75,6 +76,7 @@ async def lifespan(app: FastAPI):
         sportsdataio=SportsDataIOClient(http, tracker, s.sportsdataio_api_key, s.sportsdataio_base_url),
         contract_streams=ContractStreamManager(s.oddspapi_ws_url, s.oddspapi_api_key, tracker,
                                                max_upstreams=s.contract_ws_max_upstreams),
+        ticker_streams=TickerStreamManager(s.oddspapi_ws_url, s.oddspapi_api_key, tracker),
     )
     app.state.ctx = state
 
@@ -100,6 +102,7 @@ async def lifespan(app: FastAPI):
         t.cancel()
     await asyncio.gather(*state.tasks, return_exceptions=True)
     await state.contract_streams.close()
+    await state.ticker_streams.close()
     await jobs.flush_latency(state.session_factory, tracker)
     await http.aclose()
     await engine.dispose()
@@ -128,9 +131,14 @@ Sport ids: 10 soccer, 11 basketball, 14 American football, **27 cricket**.
 7. `WS ws://localhost:8000/ws/contract?fixture=...&ticker=...&history=true`: live feed of that contract
    (snapshot, optional full history, then live odds/scores/clock). Swagger can't open WebSockets: run
    `python -m scripts.contract_watch`.
-8. `GET /oddspapi/...`: the **whole OddsPapi API** (32 endpoints: reference data, fixtures, odds, historical
+8. `WS ws://localhost:8000/ws/stream?exchange=kalshi`, then send `{"action": "subscribe", "tickers": [...]}`:
+   live feed of any tickers from any matches on one connection (subscribe / unsubscribe / list / ping).
+9. `GET /oddspapi/...`: the **whole OddsPapi API** (32 endpoints: reference data, fixtures, odds, historical
    odds, CLV, settlement, futures, media) with the same paths and parameters as https://docs.oddspapi.io.
    No key needed in your calls; the server adds it.
+10. `POST /exchanges/master-contract`: build `MasterContract.csv` (every contract on the exchanges, ~5 min).
+11. `GET /exchanges/master-contract/json?limit=5000`: that file as JSON with filters and **cursor pagination**:
+    pass `next_cursor` back as `cursor` until `has_more` is false (whole file = ~28 pages).
 
 ## 2. SportsDataIO: scores and stats
 Base URL `https://api.sportsdata.io`, key `SPORTSDATAIO_API_KEY` (**not configured yet**; the endpoints return 503).
@@ -150,8 +158,9 @@ UEFA Champions League (competition 3) only, plus NBA/MLB/NHL.
 """
 
 
-app = FastAPI(title="OpinionKings Sports Data Backend", version="0.1.0", description=DESCRIPTION,
+app = FastAPI(title="OpinionKings Sports Data Backend", version="0.1.0", description=DESCRIPTION, docs_url=None,
               openapi_tags=OPENAPI_TAGS, lifespan=lifespan)
+docs_theme.install(app)
 app.include_router(exchanges.router)
 app.include_router(contracts.router)
 app.include_router(oddspapi_catalog.router)

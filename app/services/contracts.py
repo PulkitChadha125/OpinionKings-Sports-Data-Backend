@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,6 +28,7 @@ from app.services.normalize import as_list, extract_result_score
 
 FIXTURE_ID_RE = re.compile(r"^id\d+$")
 MAX_ODDS_IDS = 50
+KALSHI_SIDE_SERIES = ("SPREAD", "TOTAL")  # Kalshi series that belong to a GAME event
 
 
 class ContractNotFound(Exception):
@@ -42,6 +44,52 @@ def ms_to_iso(ms: Any) -> str | None:
 def _sub(d: Any, key: str) -> dict:
     v = d.get(key) if isinstance(d, dict) else None
     return v if isinstance(v, dict) else {}
+
+
+# --- shared vendor-call caches -------------------------------------------------------------------
+# Many WebSocket clients subscribing at once would each make the same OddsPapi calls and hit its rate limit
+# (10 req/s on odds, 200/min elsewhere; seen as 429s in the 2026-12-07 stress test). So:
+#  - ticker -> fixture id is cached (the mapping never changes for a match), LRU-bounded;
+#  - the odds snapshot of a (fixture, exchange) is fetched once for all callers that ask at the same time
+#    and reused for ODDS_CACHE_SEC.
+ODDS_CACHE_SEC = 1.0
+_FIXTURE_ID_CACHE_SIZE = 5000
+_fixture_ids: OrderedDict[str, str] = OrderedDict()
+_odds_cache: dict[str, tuple[float, Any]] = {}
+_odds_inflight: dict[str, asyncio.Future] = {}
+
+
+def clear_caches() -> None:
+    _fixture_ids.clear()
+    _odds_cache.clear()
+
+
+async def fixture_odds_shared(client: OddsPapiClient, fixture_id: str, exchange: str) -> Any:
+    key = f"{fixture_id}|{exchange}"
+    hit = _odds_cache.get(key)
+    if hit and time.monotonic() - hit[0] < ODDS_CACHE_SEC:
+        return hit[1]
+    pending = _odds_inflight.get(key)
+    if pending is not None:
+        return await asyncio.shield(pending)
+    fut: asyncio.Future = asyncio.get_running_loop().create_future()
+    _odds_inflight[key] = fut
+    try:
+        payload = await client.fixture_odds(fixture_id, bookmakers=[exchange])
+    except BaseException as exc:
+        fut.set_exception(exc)
+        fut.exception()  # mark retrieved when nobody else was waiting
+        raise
+    else:
+        fut.set_result(payload)
+        now = time.monotonic()
+        _odds_cache[key] = (now, payload)
+        if len(_odds_cache) > 500:  # drop expired entries
+            for k in [k for k, (t, _) in _odds_cache.items() if now - t >= ODDS_CACHE_SEC]:
+                _odds_cache.pop(k, None)
+        return payload
+    finally:
+        _odds_inflight.pop(key, None)
 
 
 def csv_list(value: str | None) -> list[str]:
@@ -60,6 +108,16 @@ def _ticker_candidates(ident: str, exchange: str) -> list[str]:
         for v in ((c, c.upper()) if exchange.startswith("kalshi") else (c,)):
             if v not in out:
                 out.append(v)
+    if exchange.startswith("kalshi"):
+        # OddsPapi maps only the match's GAME event; spread/total events share its date+teams part:
+        # KXSAUDIPLSPREAD-26DEC07ABHAKH(-ABH2) -> KXSAUDIPLGAME-26DEC07ABHAKH
+        for c in list(out):
+            series, _, rest = c.upper().partition("-")
+            for kind in KALSHI_SIDE_SERIES:
+                if rest and series.endswith(kind):
+                    game = f"{series[:-len(kind)]}GAME-{rest.split('-', 1)[0]}"
+                    if game not in out:
+                        out.append(game)
     return out
 
 
@@ -68,15 +126,22 @@ async def resolve_fixture_id(client: OddsPapiClient, exchange: str, ident: str) 
     ident = (ident or "").strip()
     if FIXTURE_ID_RE.match(ident):
         return ident
+    ckey = f"{exchange}|{ident.upper()}"
+    if ckey in _fixture_ids:
+        _fixture_ids.move_to_end(ckey)
+        return _fixture_ids[ckey]
     candidates = _ticker_candidates(ident, exchange)
     rows = as_list(await client.fixtures_by_bookmaker_ids(exchange, candidates))
     for c in candidates:
         for r in rows:
             if r.get("bookmakerFixtureId") == c and r.get("fixtureId"):
-                return str(r["fixtureId"])
+                _fixture_ids[ckey] = str(r["fixtureId"])
+                while len(_fixture_ids) > _FIXTURE_ID_CACHE_SIZE:
+                    _fixture_ids.popitem(last=False)
+                return _fixture_ids[ckey]
     raise ContractNotFound(
         f"No OddsPapi fixture found for {exchange} id {ident!r}. Use the match's main event ticker "
-        f"(e.g. Kalshi KX...GAME-...) or the OddsPapi fixture id; spread/total event tickers are not mapped.")
+        f"(e.g. Kalshi KX...GAME-...) or the OddsPapi fixture id.")
 
 
 async def resolve_target(client: OddsPapiClient, exchange: str, fixture: str | None,
@@ -212,7 +277,7 @@ def select_contracts(exchange_odds: dict, odds_ids: set[str] | None, tickers: li
 
 async def snapshot(client: OddsPapiClient, fixture_id: str, exchange: str, odds_ids: list[str] | None = None,
                    tickers: list[str] | None = None, active_only: bool = False) -> dict:
-    payload = await client.fixture_odds(fixture_id, bookmakers=[exchange])
+    payload = await fixture_odds_shared(client, fixture_id, exchange)
     if not isinstance(payload, dict) or not payload.get("fixtureId"):
         raise ContractNotFound(f"OddsPapi has no fixture {fixture_id}")
     ex_odds = _sub(_sub(payload, "odds"), exchange)

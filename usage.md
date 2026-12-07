@@ -14,7 +14,7 @@ Every endpoint of the OpinionKings sports data backend, with what it does and a 
 **Test run on 2026-12-03.** Every endpoint was called against a live server. All OddsPapi and backend endpoints
 returned `200`. All SportsDataIO endpoints returned `503 "API key not configured"` because
 `SPORTSDATAIO_API_KEY` is not set yet. The measured times are in the "Tested" line under each endpoint.
-The `/contracts`, `/ws/contract` and `/oddspapi/*` endpoints were added and tested on 2026-12-07 (Part 0 and Part 4).
+The `/contracts`, `/ws/contract`, `/ws/stream` and `/oddspapi/*` endpoints were added and tested on 2026-12-07 (Part 0, Part 4, Part 5).
 
 You never send the OddsPapi key: it is in `.env` and the server adds it to every vendor call.
 
@@ -69,8 +69,8 @@ and `closing` (price at kick-off). The second command sends the history first an
 ### C1. Ticker → match
 `GET /contracts/lookup?ticker=...&exchange=kalshi`
 - Finds the OddsPapi fixture for an exchange ticker. Works with the main event ticker (`KX...GAME-...`) or one of
-  its market tickers. Spread and total event tickers (`KX...SPREAD-...`) aren't mapped by OddsPapi: use the
-  `GAME` ticker of the same match.
+  its market tickers. OddsPapi maps only the `GAME` event; for spread and total tickers (`KX...SPREAD-...`,
+  `KX...TOTAL-...`) the backend looks up the `GAME` ticker of the same match for you.
 - Tested: 200, ~0.6 s.
 
 ```bash
@@ -246,7 +246,57 @@ curl -X POST "http://localhost:8000/exchanges/master-contract?replace_all=true"
 - Tested: 200, CSV file.
 
 ```bash
-curl -o MasterContract.csv "http://localhost:8000/exchanges/master-contract"
+curl -o "$env:USERPROFILE\Downloads\MasterContract.csv" "http://localhost:8000/exchanges/master-contract"   # PowerShell
+```
+Save the download **outside the project folder**. `curl -o MasterContract.csv` run inside the project folder
+overwrites the file the server is sending and leaves a broken 64 KB file (rebuild with endpoint 6 if that happens).
+You rarely need this download: the build already saves the file in the project folder.
+
+### 7b. MasterContract as JSON (cursor pagination)
+`GET /exchanges/master-contract/json`
+- The saved `MasterContract.csv` as JSON: one object per contract, same columns as the CSV. Numbers, true/false
+  and the order book (`back_levels`, `lay_levels`) are typed; empty cells are `null`. Does not call OddsPapi.
+- Filters (all optional, combine freely): `exchange`, `sport_id`, `fixture_id`, `ticker` (Kalshi event, market or
+  contract ticker), `market_type` (`1x2`, `spreads`, `totals`, ...), `status` (`live` / `upcoming`), `active`
+  (`true` = open for trading), `search` (team, tournament or country name).
+- **Cursor pagination:** `limit` (default 1000, max 5000) rows per page. The response has `rows`, `returned`,
+  `has_more` and `next_cursor`. For the next page call again with `cursor=<next_cursor>` and the **same filters**.
+  Stop when `has_more` is `false` (`next_cursor` is `null`). `include_total=true` adds `matched_total` (counts the
+  whole file, ~1.5 s extra; ask once on the first page).
+- The cursor remembers where in the file the next page starts, so every page is equally fast, and it is tied to
+  one build of the file: if `POST /exchanges/master-contract` rebuilds it while you are paging, the next call
+  returns `409` (start again without `cursor`). `400` = cursor invalid or filters changed.
+- Tested 2026-12-07 on the full file (137,695 contracts, 127 MB): all of it in 28 pages of 5,000, every contract
+  exactly once, 21 s in total (0.4-0.8 s per page).
+
+```bash
+curl "http://localhost:8000/exchanges/master-contract/json?limit=5&include_total=true"
+curl "http://localhost:8000/exchanges/master-contract/json?limit=5&cursor=PASTE_next_cursor_HERE"
+curl "http://localhost:8000/exchanges/master-contract/json?exchange=kalshi&status=live&limit=50"
+curl "http://localhost:8000/exchanges/master-contract/json?ticker=KXSAUDIPLGAME-26DEC07ABHAKH"
+curl "http://localhost:8000/exchanges/master-contract/json?search=Radnicki&market_type=1x2"
+```
+
+**All contracts in one go** (PowerShell; saves every page into one JSON file outside the project folder):
+```powershell
+$url = "http://localhost:8000/exchanges/master-contract/json"; $all = @(); $cursor = $null
+do {
+  $q = @{ limit = 5000 }; if ($cursor) { $q.cursor = $cursor }
+  $page = Invoke-RestMethod $url -Body $q
+  $all += $page.rows; $cursor = $page.next_cursor
+  Write-Host "$($all.Count) rows"
+} while ($page.has_more)
+$all | ConvertTo-Json -Depth 5 -Compress | Out-File "$env:USERPROFILE\Downloads\MasterContract.json" -Encoding utf8
+```
+The same loop in JavaScript (frontend):
+```js
+let cursor = null, rows = [];
+do {
+  const u = new URL("http://localhost:8000/exchanges/master-contract/json");
+  u.searchParams.set("limit", 5000); if (cursor) u.searchParams.set("cursor", cursor);
+  const page = await (await fetch(u)).json();
+  rows.push(...page.rows); cursor = page.next_cursor;
+} while (cursor);
 ```
 
 ### 8. Raw OddsPapi passthrough
@@ -541,6 +591,58 @@ curl "http://localhost:8000/oddspapi/fixtures/mapping?bookmaker=kalshi&bookmaker
 curl "http://localhost:8000/oddspapi/markets?outcomeIds=101,102,103"
 curl "http://localhost:8000/oddspapi/fixtures?sportId=11&bookmakers=kalshi&startTimeFrom=1796650000&startTimeTo=1796736400"
 ```
+
+---
+
+## Part 5: Live feed for any tickers (`WS /ws/stream`)
+
+Connect once, then send subscribe / unsubscribe messages. Full description in README.md
+("Live feed for any tickers").
+
+**Step 1. Connect** (Postman: New → WebSocket; or `websocat`; or the browser console):
+```
+ws://localhost:8000/ws/stream?exchange=kalshi
+```
+First message: `{"type": "welcome", "exchange": "kalshi", "mode": "all", ...}`. Until you subscribe you receive
+**every** Kalshi match (~380 messages/s). To subscribe straight away, put the tickers in the URL:
+```
+ws://localhost:8000/ws/stream?exchange=kalshi&tickers=KXBULFLGAME-26DEC07LUDCMV
+```
+`&all=false` = receive nothing until you subscribe.
+
+From a terminal: `.venv\Scripts\python -m websockets "ws://localhost:8000/ws/stream?exchange=kalshi&tickers=TICKER"`.
+JSON messages are typed **inside** that client (after it prints `Connected`), not at the PowerShell prompt.
+
+**Step 2. Subscribe** (send this text):
+```json
+{"action": "subscribe", "tickers": ["KXSRBSLGAME-26DEC07RDNIMT-RDN", "KXCBAGAME-26DEC070635BEDSHAX"]}
+```
+For each match: `subscribed` → `snapshot` (score, clock, contracts with `yes_bid` / `yes_ask`) → live messages.
+Add `"history": true, "history_limit": 50` to get the last 50 price changes per contract first.
+
+**Step 3. Read the live messages**
+
+| `type` | Main fields | Compare with Kalshi |
+|---|---|---|
+| `odds` | `contracts[].ticker`, `yes_bid`, `yes_ask`, `back_size`, `delay_ms`, `payload` (OddsPapi's own data) | YES button = `yes_ask`, NO button = 100 − `yes_bid` |
+| `scores` | `score.home`, `score.away`, `scores` (per period) | score |
+| `clocks` | `clock.currentPeriod`, `clock.currentTime` | `2ND - 62'` |
+| `fixtures` | `status` (live, finished, ...) | LIVE / final |
+| `bookmakers` | `exchange.suspended`, `exchange.staleOdds` | trading paused |
+| `heartbeat` | every 25 s with nothing else to send | |
+
+**Step 4. Change what you follow** (same connection):
+```json
+{"action": "unsubscribe", "tickers": ["KXSRBSLGAME-26DEC07RDNIMT-RDN"]}
+{"action": "list"}
+```
+
+**Check the server side:** `curl http://localhost:8000/ws/stream/status`, and `curl http://localhost:8000/health`
+(`runtime`: open tasks, WebSocket clients, upstream connections and cache sizes; they fall back to their idle
+values when clients leave).
+
+Tested 2026-12-07 on a live Saudi Pro League match (`KXSAUDIPLGAME-26DEC07ABHAKH`): snapshot, 192 odds updates in
+60 s (median delay 146 ms), clock updates, `list`, `unsubscribe`.
 
 ---
 

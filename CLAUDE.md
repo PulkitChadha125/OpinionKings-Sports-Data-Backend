@@ -32,17 +32,23 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
   one of those tag constants.
 - After changing endpoints: re-run `export_openapi` and `export_endpoints_csv`, and update README.
 
-## Current state (2026-11-17)
+## Current state (2026-12-07, end of session 4b)
 
 | Item | State |
 |---|---|
-| `ODDSPAPI_API_KEY` | Set in `.env`. 14-day trial started 2026-11-17 (ends ~2026-12-01) |
+| `ODDSPAPI_API_KEY` | Set in `.env`. Trial started 2026-11-17 (nominal end ~12-01) but **still worked on 2026-12-07**. Expect 401/403 any day |
 | `SPORTSDATAIO_API_KEY` | **Missing**. All `/stats/*` and `/vendors/sportsdataio/*` return 503 |
 | `BACKGROUND_JOBS_ENABLED` | `false` (user wanted on-demand only). `true` also starts the WebSocket |
 | OddsPapi REST | Verified with live data: sports, bookmakers, tournaments, fixtures, live/today, odds, mapping |
 | OddsPapi WebSocket | Continuous as of 2026-11-28 (10 min soak, 0 disconnects); headroom is thin (see issue 1) |
 | Cricket | OddsPapi `sportId = 27` (64 fixtures on exchanges). Not in `SPORT_IDS` yet |
 | Lifecycle | Verified live: SCHEDULED → ACTIVE and → FINISHED transitions happen |
+| `/contracts/*` (REST) | Verified by the user against the Kalshi UI (score, clock, YES = `yes_ask`, NO = 100 - `yes_bid`) |
+| `WS /ws/stream` | Verified by the user live (Kalshi). All-data mode when nothing is subscribed. Polymarket untested |
+| MasterContract | CSV build + `/json` with cursor pagination verified on the full 127 MB file |
+| Docs | README, usage.md, Swagger (dark theme), `docs/openapi.json`, `docs/api_endpoints.csv` all current |
+| Stress / leaks | Clean as of 2026-12-07 (see session 4b) |
+| Git | Session 4/4b work is **not committed** (user commits themselves) |
 
 ## Progress log
 
@@ -160,7 +166,11 @@ Verified facts (live):
 - `/ws/stream` all-data mode (user request): a client with no subscriptions gets every message of the exchange
   (`_Router.everything`); first subscribe switches to its tickers, unsubscribing all switches back; `all=false`
   disables. Live: ~450 matches, ~380 msg/s. `run project.bat` uses --reload: editing code drops the user's
-  WebSocket with 1012 (service restart). Full file: 28 pages x 5000 in ~21 s, each row once. `include_total` scans
+  WebSocket with 1012 (service restart).
+- Final check (end of session 4b): every route has a Swagger section + summary, every route is in README/usage,
+  `docs/openapi.json` matches the app. Stress re-run with all-data clients (10) + MasterContract JSON paging added:
+  3 cycles, 9,000 local REST (all 200), 72 vendor REST (all 200), 0 client errors, 0 server errors, 0 429s; tasks back
+  to 12 and WS clients/upstreams to 0 after every cycle; idle RSS ~185-200 MB, flat with jobs only (LiveHub capped). Full file: 28 pages x 5000 in ~21 s, each row once. `include_total` scans
   the whole file. Runs in a thread. Note for the user: never
   `curl -o MasterContract.csv` inside the project folder (overwrites the file being served -> broken 64 KB file).
 
@@ -186,6 +196,12 @@ Verified facts (live):
    lookup by ticker and `/score` return 404. Settlement is not available on the trial (see session 4).
 
 ## Next steps (suggested)
+**Start of next session:** read this file, then ask the user what to work on. User preferences: short, direct,
+step-by-step answers; commands for **PowerShell** (`$env:USERPROFILE`, not `%USERPROFILE%`); REST checks before
+WebSocket; JSON for the WS client is typed inside `python -m websockets`, not at the PowerShell prompt; don't edit code
+while the user is testing on `run project.bat` (--reload restarts the server and drops their WebSocket).
+- [ ] Test `/ws/stream?exchange=polymarket` live (only Kalshi verified).
+- [ ] Issue 6: keep finished matches (ticker lookup / history?ticker= fail after full time).
 - [ ] Automated score/price checker vs Kalshi (`/live_data`, `/events`) logging mismatches and lag to `reports/`.
 - [ ] Fix issue 2 (fast activation from the fixtures payload).
 - [ ] Fix issue 1 (zstd or processing queue), then turn `BACKGROUND_JOBS_ENABLED=true` back on.

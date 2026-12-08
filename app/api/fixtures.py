@@ -64,7 +64,9 @@ def _out(fx: Fixture, detail: bool = False) -> dict:
     return data
 
 
-@router.get("", response_model=list[FixtureOut])
+@router.get("", response_model=list[FixtureOut], summary="Fixtures in our database",
+            description="Matches saved by the fixture sync, oldest start first, with lifecycle state and mapped exchange "
+                        "markets. Filters: `lifecycle` (SCHEDULED, ACTIVE, LIVE, FINISHED, CANCELLED), `sport_id`, `limit`.")
 async def list_fixtures(lifecycle: str | None = None, sport_id: int | None = None, limit: int = 200,
                         ctx: AppState = Depends(get_ctx)):
     q = select(Fixture).options(selectinload(Fixture.markets)).order_by(Fixture.start_time).limit(limit)

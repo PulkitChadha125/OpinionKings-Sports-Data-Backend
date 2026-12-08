@@ -13,7 +13,11 @@ from app.api import tags
 router = APIRouter(tags=[tags.BACKEND_HEALTH])
 
 
-@router.get("/health")
+@router.get("/health", summary="Service status, vendor keys and leak-watch counters",
+            description="`providers`: whether each vendor key is set and the background OddsPapi stream state. "
+                        "`runtime`: open asyncio tasks, WebSocket clients and upstream connections, and the size of each "
+                        "in-memory cache. They return to their idle values when clients leave; a number that only grows "
+                        "would be a leak.")
 async def health(ctx: AppState = Depends(get_ctx)):
     return {
         "status": "ok",

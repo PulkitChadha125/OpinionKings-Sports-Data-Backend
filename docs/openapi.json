@@ -3986,7 +3986,8 @@
         "tags": [
           "Backend - Fixtures & market lifecycle"
         ],
-        "summary": "List Fixtures",
+        "summary": "Fixtures in our database",
+        "description": "Matches saved by the fixture sync, oldest start first, with lifecycle state and mapped exchange markets. Filters: `lifecycle` (SCHEDULED, ACTIVE, LIVE, FINISHED, CANCELLED), `sport_id`, `limit`.",
         "operationId": "list_fixtures_fixtures_get",
         "parameters": [
           {
@@ -4148,7 +4149,8 @@
         "tags": [
           "Backend - Admin jobs"
         ],
-        "summary": "Sync Fixtures",
+        "summary": "Fetch fixtures from OddsPapi into our database now",
+        "description": "Runs the fixture sync job once (normally every FIXTURE_SYNC_INTERVAL_SEC when background jobs are on): upcoming and live matches for SPORT_IDS on EXCHANGES, saved to the database.",
         "operationId": "sync_fixtures_admin_sync_fixtures_post",
         "responses": {
           "200": {
@@ -4167,7 +4169,8 @@
         "tags": [
           "Backend - Admin jobs"
         ],
-        "summary": "Activate Markets",
+        "summary": "Activate markets starting within 24 h now",
+        "description": "Runs the lifecycle job once: fixtures starting within ACTIVATION_WINDOW_HOURS move to ACTIVE and get their exchange markets mapped. Slow (about 1 s per fixture).",
         "operationId": "activate_markets_admin_activate_markets_post",
         "responses": {
           "200": {
@@ -4186,7 +4189,8 @@
         "tags": [
           "Backend - Admin jobs"
         ],
-        "summary": "Link Sportsdataio",
+        "summary": "Link our fixtures to SportsDataIO games",
+        "description": "Matches fixtures to SportsDataIO games for `day` (default today). Needs SPORTSDATAIO_API_KEY (503 until it is set).",
         "operationId": "link_sportsdataio_admin_link_sportsdataio_post",
         "parameters": [
           {
@@ -4234,7 +4238,8 @@
         "tags": [
           "Backend - Health & vendor metrics"
         ],
-        "summary": "Health",
+        "summary": "Service status, vendor keys and leak-watch counters",
+        "description": "`providers`: whether each vendor key is set and the background OddsPapi stream state. `runtime`: open asyncio tasks, WebSocket clients and upstream connections, and the size of each in-memory cache. They return to their idle values when clients leave; a number that only grows would be a leak.",
         "operationId": "health_health_get",
         "responses": {
           "200": {

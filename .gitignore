@@ -7,3 +7,5 @@ samples/
 reports/
 .pytest_cache/
 MasterContract.csv
+GIT_PUSH_GUIDE.md
+data/

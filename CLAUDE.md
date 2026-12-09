@@ -15,6 +15,7 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 
 ## How to run / check things
 - Run: `run project.bat` → http://localhost:8000/docs. Restart after any `.env` change (`--reload` ignores `.env`).
+- Run in Docker: `docker compose up -d --build` → http://localhost:8002/docs (`docker compose logs -f`, `docker compose down`).
 - Unit tests: `.venv\Scripts\python -m pytest -q` (44 tests, vendors mocked; all pass as of 2026-12-07).
 - One contract live vs Kalshi: `python -m scripts.contract_watch --fixture <Kalshi event ticker> [--ticker ...] [--history]`
   against a running server (background jobs not needed).
@@ -173,6 +174,23 @@ Verified facts (live):
   to 12 and WS clients/upstreams to 0 after every cycle; idle RSS ~185-200 MB, flat with jobs only (LiveHub capped). Full file: 28 pages x 5000 in ~21 s, each row once. `include_total` scans
   the whole file. Runs in a thread. Note for the user: never
   `curl -o MasterContract.csv` inside the project folder (overwrites the file being served -> broken 64 KB file).
+
+### 2026-12-08: session 5 (VPS access setup, no code changes)
+- Started hosting on the team Hostinger VPS. Full progress and next steps are in **`linux setup.md`**. Read that file
+  when the user asks about the VPS/Linux setup.
+- SSH key `~/.ssh/ok_vps` created with a passphrase; public key ready to send to Harshit (admin). Waiting for access.
+- trading-engine `main` binds `127.0.0.1:8000` by default (`KALSHI_API_HOST` / `KALSHI_API_PORT`).
+
+### 2026-12-09: session 6 (VPS login works, Docker image)
+- VPS login works: Linux user is **`pulkeet`** (not `pulkit`), `ssh ok-vps` alias in `~/.ssh/config`. Temporary password
+  changed. Server is empty: Ubuntu 26.10, **Python 3.14**, 95 GB free, 7.7 GB RAM, only ports 22 and 9090 (Hostinger web console) in use.
+- Plan changed to **Docker**, one folder per app under `/opt/ok/` (`/opt/ok/ok-sports-backend` for this one).
+- New `Dockerfile` (python:3.12-slim, non-root UID 1000, 1 uvicorn worker, no --reload, HEALTHCHECK on `/health`;
+  skips asyncpg/pytest/respx), `docker-compose.yml` (service/container `ok-sports-backend`, `127.0.0.1:8002 -> 8000`,
+  `env_file: .env`, `./data:/data` holds `sportdata.db` + `MasterContract.csv`, restart unless-stopped, log rotation),
+  `.dockerignore` (.env never in the image). Verified locally: healthy, `/health`, `/docs`, `/exchanges/sports` 200,
+  `/ws/stream?exchange=kalshi` 2,330 messages in 8 s. Slow home network: pip needed timeout/retries to build.
+- Next: install Docker on the VPS (tell Harshit first), get code into `/opt/ok/ok-sports-backend`, scp `.env`, `docker compose up -d --build`.
 
 ## Known issues / open problems (priority order)
 

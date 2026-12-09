@@ -1,0 +1,27 @@
+# OpinionKings sports data backend
+#   docker compose up -d --build    build + start (in the background)
+#   docker compose logs -f          follow the logs
+#   docker compose down             stop
+# Needs a .env file next to this one (copy .env.example). It is NOT baked into the image.
+services:
+  ok-sports-backend:
+    build: .
+    image: ok/ok-sports-backend:latest
+    container_name: ok-sports-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # these override .env: inside the container the data lives in /data
+      DATABASE_URL: sqlite+aiosqlite:////data/sportdata.db
+      MASTER_CONTRACT_PATH: /data/MasterContract.csv
+    ports:
+      # 127.0.0.1 only: not reachable from the internet. Nginx (later) is the only public entry.
+      # Server port registry: trading-engine 8000, opkings-api 8001, ok-sports-backend 8002.
+      - "127.0.0.1:${HOST_PORT:-8002}:8000"
+    volumes:
+      - ./data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"

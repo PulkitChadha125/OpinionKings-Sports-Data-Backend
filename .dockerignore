@@ -1,0 +1,22 @@
+# Keep secrets, local data and dev files out of the image
+.env
+.venv/
+.git/
+.gitignore
+.claude/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+MasterContract.csv
+*.tmp
+data/
+samples/
+reports/
+tests/
+docs/
+*.bat
+*.md
+Dockerfile
+docker-compose.yml
+.dockerignore

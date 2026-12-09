@@ -49,7 +49,8 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 | MasterContract | CSV build + `/json` with cursor pagination verified on the full 127 MB file |
 | Docs | README, usage.md, Swagger (dark theme), `docs/openapi.json`, `docs/api_endpoints.csv` all current |
 | Stress / leaks | Clean as of 2026-12-07 (see session 4b) |
-| Git | Session 4/4b work is **not committed** (user commits themselves) |
+| Git | Pushed to personal `main` + company `oddspapi-integration` (Claude commits only when the user asks) |
+| VPS | Live since 2026-12-09: Docker container `ok-sports-backend`, public `http://186.242.213.54:8002` (open). See `linux setup.md` |
 
 ## Progress log
 
@@ -190,7 +191,14 @@ Verified facts (live):
   `env_file: .env`, `./data:/data` holds `sportdata.db` + `MasterContract.csv`, restart unless-stopped, log rotation),
   `.dockerignore` (.env never in the image). Verified locally: healthy, `/health`, `/docs`, `/exchanges/sports` 200,
   `/ws/stream?exchange=kalshi` 2,330 messages in 8 s. Slow home network: pip needed timeout/retries to build.
-- Next: install Docker on the VPS (tell Harshit first), get code into `/opt/ok/ok-sports-backend`, scp `.env`, `docker compose up -d --build`.
+- **Deployed on the VPS and public** (details, commands and troubleshooting: local-only `linux setup.md`, not in git):
+  Docker (`docker.io` + compose + buildx) and Nginx installed; code in `/opt/ok/ok-sports-backend` (uploaded with
+  `git archive` + scp, because the read-only deploy key is still waiting for Harshit); public at
+  `http://186.242.213.54:8002` (Nginx → `127.0.0.1:8002`, WebSocket headers, **open, no auth**: user's decision for the
+  client demo). Verified from outside: `/docs`, `/health` 200, `/ws/stream` 2,494 msgs in 8 s.
+- Fix: the container crash-looped on the server ("unable to open database file") because pulkeet is uid 1002 and the
+  image user is 1000. `docker-compose.yml` now has `user: "${APP_UID:-1000}:${APP_GID:-1000}"`; server `.env` has
+  `APP_UID=1002`, `APP_GID=1002`. README has a "Run with Docker" section.
 
 ## Known issues / open problems (priority order)
 
@@ -214,7 +222,8 @@ Verified facts (live):
    lookup by ticker and `/score` return 404. Settlement is not available on the trial (see session 4).
 
 ## Next steps (suggested)
-**Start of next session:** read this file, then ask the user what to work on. User preferences: short, direct,
+**Start of next session:** read this file, then ask the user what to work on. For anything about the VPS / server /
+Linux / deployment, read `linux setup.md` first (local-only file, not in git): how to log in, folders, commands, updates. User preferences: short, direct,
 step-by-step answers; commands for **PowerShell** (`$env:USERPROFILE`, not `%USERPROFILE%`); REST checks before
 WebSocket; JSON for the WS client is typed inside `python -m websockets`, not at the PowerShell prompt; don't edit code
 while the user is testing on `run project.bat` (--reload restarts the server and drops their WebSocket).

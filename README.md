@@ -44,6 +44,21 @@ copy .env.example .env
 uvicorn app.main:app --reload
 ```
 
+### Run with Docker (local or server)
+`Dockerfile` + `docker-compose.yml` run the app as container **`ok-sports-backend`** on **http://127.0.0.1:8002**
+(Python 3.12, one worker, no `--reload`, healthcheck on `/health`, `restart: unless-stopped`).
+```bash
+docker compose up -d --build   # build + start
+docker compose ps              # status (should say "healthy")
+docker compose logs -f         # logs
+docker compose down            # stop
+```
+- `.env` is read at runtime (`env_file`) and is never copied into the image.
+- `./data` holds `sportdata.db` and `MasterContract.csv`, so they survive rebuilds.
+- The port is bound to `127.0.0.1` only. Put a reverse proxy (Nginx, with WebSocket upgrade headers) in front to publish it.
+- **Linux:** the container must run as the user that owns `./data`. Add `APP_UID=<id -u>` and `APP_GID=<id -g>` to `.env`,
+  or it exits with "unable to open database file". Default is 1000.
+
 ## 2. Testing
 
 ```bash

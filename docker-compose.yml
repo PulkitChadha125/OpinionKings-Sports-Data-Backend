@@ -9,6 +9,9 @@ services:
     image: ok/ok-sports-backend:latest
     container_name: ok-sports-backend
     restart: unless-stopped
+    # Run as the host user that owns ./data, so it can write sportdata.db. Set APP_UID/APP_GID in .env
+    # (`id -u` / `id -g` on the server; pulkeet = 1002 on the VPS). Default 1000 = the user baked into the image.
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
     env_file: .env
     environment:
       # these override .env: inside the container the data lives in /data

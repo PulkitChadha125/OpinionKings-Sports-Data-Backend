@@ -50,7 +50,7 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 | Docs | README, usage.md, Swagger (dark theme), `docs/openapi.json`, `docs/api_endpoints.csv` all current |
 | Stress / leaks | Clean as of 2026-12-07 (see session 4b) |
 | Git | Pushed to personal `main` + company `oddspapi-integration` (Claude commits only when the user asks) |
-| VPS | Live since 2026-12-09: Docker container `ok-sports-backend`, public `http://186.242.213.54:8002` (open). See `linux setup.md` |
+| VPS | Commit 2f24148 deployed 2026-12-10. Live since 2026-12-09: Docker container `ok-sports-backend`, public `http://186.242.213.54:8002` (open). See `linux setup.md` |
 
 ## Progress log
 
@@ -222,6 +222,8 @@ Verified facts (live):
   idle RSS 188 -> 209 -> 226 MB then back to 207 MB flat with no clients (= LiveHub full at 2000, no leak). 4x WS 4002
   backpressure on the jobs-on background stream (issue 1; jobs are off on the VPS). Error path under load (fake key,
   `error_stress.py`): 600/600 REST and 60/60 WS errors exact, tasks flat. The VPS runbook confirms Docker is enabled at boot.
+- Committed `2f24148` (local `main`, not pushed) and deployed to the VPS (git archive + scp). Verified public: healthy,
+  `/docs` + `/exchanges/sports` 200, `/oddspapi/periods` -> OddsPapi's own 403 `channel_not_allowed` + `X-Error-Source`.
 
 ## Known issues / open problems (priority order)
 

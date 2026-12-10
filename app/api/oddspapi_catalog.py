@@ -11,8 +11,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from fastapi.responses import RedirectResponse
 
 from app.api import tags
-from app.api.deps import get_ctx, provider_http_error
-from app.providers.base import ProviderError
+from app.api.deps import get_ctx
 from app.state import AppState
 
 router = APIRouter(prefix="/oddspapi")
@@ -33,10 +32,7 @@ START_TO = Query(None, alias="startTimeTo", description="Start time to (epoch se
 
 async def _get(ctx: AppState, path: str, params: dict[str, Any] | None = None, timeout: float = 20,
                kind: str | None = None) -> Any:
-    try:
-        return await ctx.oddspapi.get(path, params, kind=kind, timeout=timeout)
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    return await ctx.oddspapi.get(path, params, kind=kind, timeout=timeout)
 
 
 # --- reference data -----------------------------------------------------------

@@ -7,9 +7,8 @@ same contract is the WebSocket `/ws/contract` (app/api/live.py).
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app.api import tags
-from app.api.deps import get_ctx, provider_http_error
+from app.api.deps import get_ctx
 from app.api.exchanges import Exchange
-from app.providers.base import ProviderError
 from app.services import contracts as svc
 from app.services.normalize import as_list
 from app.state import AppState
@@ -48,11 +47,8 @@ def _odds_ids(raw: str | None, fixture_id: str, exchange: str) -> list[str]:
 async def lookup(ticker: str = Query(..., description="Exchange event/market ticker, e.g. KXSRBSLGAME-26DEC07RDNIMT"),
                  exchange: Exchange = EXCHANGE, ctx: AppState = Depends(get_ctx)):
     """Finds the OddsPapi match for an exchange ticker (uses OddsPapi `/fixtures/mapping?bookmakerFixtureIds=`)."""
-    try:
-        fid = await _fixture_id(ctx, exchange.value, ticker)
-        fixtures = as_list(await ctx.oddspapi.fixtures_by_ids([fid], bookmakers=[exchange.value]))
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    fid = await _fixture_id(ctx, exchange.value, ticker)
+    fixtures = as_list(await ctx.oddspapi.fixtures_by_ids([fid], bookmakers=[exchange.value]))
     summary = svc.fixture_summary(fixtures[0], exchange.value) if fixtures else None
     return {"ticker": ticker, "exchange": exchange.value, "fixture_id": fid, "fixture": summary}
 
@@ -81,19 +77,14 @@ async def contract_snapshot(fixture: str = FIXTURE, exchange: Exchange = EXCHANG
                                   svc.csv_list(ticker), active_only)
     except svc.ContractNotFound as exc:
         raise HTTPException(404, detail=str(exc))
-    except ProviderError as exc:
-        raise provider_http_error(exc)
 
 
 @router.get("/{fixture}/score", summary="Live score, clock and status only (no prices)")
 async def contract_score(fixture: str = FIXTURE, exchange: Exchange = EXCHANGE, ctx: AppState = Depends(get_ctx)):
     """Cheap: uses OddsPapi `/fixtures` (200 req/min), not the odds endpoint. Finished matches may return 404
     because OddsPapi drops them from `/fixtures`."""
-    try:
-        fid = await _fixture_id(ctx, exchange.value, fixture)
-        rows = as_list(await ctx.oddspapi.fixtures_by_ids([fid], bookmakers=[exchange.value]))
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    fid = await _fixture_id(ctx, exchange.value, fixture)
+    rows = as_list(await ctx.oddspapi.fixtures_by_ids([fid], bookmakers=[exchange.value]))
     if not rows:
         raise HTTPException(404, detail=f"OddsPapi returned no fixture for {fid}")
     return svc.fixture_summary(rows[0], exchange.value)
@@ -126,5 +117,3 @@ async def contract_history(fixture: str = FIXTURE, exchange: Exchange = EXCHANGE
         raise HTTPException(404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc))
-    except ProviderError as exc:
-        raise provider_http_error(exc)

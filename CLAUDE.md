@@ -16,7 +16,7 @@ and pushes live updates to the frontend over `/ws/live`. Purpose right now: Nove
 ## How to run / check things
 - Run: `run project.bat` → http://localhost:8000/docs. Restart after any `.env` change (`--reload` ignores `.env`).
 - Run in Docker: `docker compose up -d --build` → http://localhost:8002/docs (`docker compose logs -f`, `docker compose down`).
-- Unit tests: `.venv\Scripts\python -m pytest -q` (44 tests, vendors mocked; all pass as of 2026-12-07).
+- Unit tests: `.venv\Scripts\python -m pytest -q` (53 tests, vendors mocked; all pass as of 2026-12-10).
 - One contract live vs Kalshi: `python -m scripts.contract_watch --fixture <Kalshi event ticker> [--ticker ...] [--history]`
   against a running server (background jobs not needed).
 - WebSocket continuity: `python -m scripts.ws_monitor --seconds 600 --every 30` (vendor side) and
@@ -199,6 +199,29 @@ Verified facts (live):
 - Fix: the container crash-looped on the server ("unable to open database file") because pulkeet is uid 1002 and the
   image user is 1000. `docker-compose.yml` now has `user: "${APP_UID:-1000}:${APP_GID:-1000}"`; server `.env` has
   `APP_UID=1002`, `APP_GID=1002`. README has a "Run with Docker" section.
+
+### 2026-12-10: session 7 (vendor errors passed through unchanged)
+- Auto-restart: the VPS Docker setup is enough for the user (`restart: unless-stopped`). Not checked on the server
+  whether `systemctl is-enabled docker` is on (SSH key needs its passphrase); the user should check it once.
+- **Vendor errors now reach the client unchanged** (user request: when the OddsPapi subscription ends the frontend must
+  see OddsPapi's own error). One app-wide handler (`app/api/errors.py`, registered in `app/main.py`) replaces the ~20
+  per-route `provider_http_error` 502 wrappers (removed, along with `deps.provider_http_error`). `ProviderError` now keeps
+  the parsed JSON `body`. Response = vendor status + vendor JSON body + header `X-Error-Source: oddspapi|sportsdataio`;
+  no response -> 504 `upstream_unreachable`; non-JSON -> vendor status + `{"error","message","code":"upstream_error"}`;
+  missing key stays our 503 `{"detail"}`. WS `{"type":"error"}` messages (`/ws/contract`, `/ws/stream`) gained
+  `source`/`status`/`upstream`.
+- Real OddsPapi bodies (checked live): bad/expired key 401 `{"error":401,"message":"invalid apiKey","code":"invalid_api_key"}`,
+  no key 401 `missing_api_key`, 422 `validation_error` with `details`. Live check with a fake key on a temporary server:
+  `/exchanges/sports`, `/oddspapi/sports`, `/contracts/lookup`, `/vendors/oddspapi/sports` all return exactly that 401.
+- Tests: 53 (new `tests/test_vendor_errors.py`). README has a "Vendor errors" section; usage.md, `docs/api_endpoints.csv`
+  regenerated.
+- Full test pass (2026-12-10): 53/53 unit tests; every endpoint against real APIs (43x 200; 403/501 are OddsPapi's own
+  replies now passed through; 503 = no SportsDataIO key); admin jobs + MasterContract build/download/json on a scratch
+  server (sync 2,461 seen, activate 169 in 2 min 41 s, 0 errors). Stress (scratchpad `stress.py`, jobs on, 3 cycles):
+  9,000 local REST + 72 vendor REST all 200, 0 WS client errors, tasks back to 12 and connections to 0 after every cycle;
+  idle RSS 188 -> 209 -> 226 MB then back to 207 MB flat with no clients (= LiveHub full at 2000, no leak). 4x WS 4002
+  backpressure on the jobs-on background stream (issue 1; jobs are off on the VPS). Error path under load (fake key,
+  `error_stress.py`): 600/600 REST and 60/60 WS errors exact, tasks flat. The VPS runbook confirms Docker is enabled at boot.
 
 ## Known issues / open problems (priority order)
 

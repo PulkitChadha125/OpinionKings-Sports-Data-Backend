@@ -13,8 +13,7 @@ from pathlib import Path as FsPath
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import FileResponse
 
-from app.api.deps import get_ctx, provider_http_error
-from app.providers.base import ProviderError
+from app.api.deps import get_ctx
 from app.services.master_contract import (COLUMNS, CursorError, MasterContractBusy, build_master_contract,
                                          query_master_contract)
 from app.services.normalize import as_list, parse_oddspapi_fixture
@@ -57,19 +56,13 @@ FIXTURE_PATH = Path(..., description="OddsPapi fixture id", examples=["id1000001
 @router.get("/sports", summary="List all sports (find the cricket sportId here)")
 async def list_sports(ctx: AppState = Depends(get_ctx)):
     """Returns OddsPapi's sport catalogue. Use the `sportId` values in the other endpoints."""
-    try:
-        return await ctx.oddspapi.sports()
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    return await ctx.oddspapi.sports()
 
 
 @router.get("", summary="List supported exchanges and their metadata")
 async def list_exchanges(ctx: AppState = Depends(get_ctx)):
     """Metadata (name, flags such as `staleOdds`) for every exchange in the `Exchange` enum."""
-    try:
-        return await ctx.oddspapi.bookmakers([e.value for e in Exchange])
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    return await ctx.oddspapi.bookmakers([e.value for e in Exchange])
 
 
 @router.get("/{exchange}/fixtures", summary="Fixtures listed on an exchange")
@@ -86,15 +79,12 @@ async def exchange_fixtures(
 
     Example: `GET /exchanges/kalshi/fixtures?sport_id=10&status=upcoming`
     """
-    try:
-        if status == "live":
-            data = await ctx.oddspapi.fixtures_live(sport_id=sport_id, bookmakers=[exchange.value])
-        else:
-            data = await ctx.oddspapi.fixtures(sport_id=sport_id, tournament_id=tournament_id,
-                                               status_id=0 if status == "upcoming" else None,
-                                               bookmakers=[exchange.value])
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    if status == "live":
+        data = await ctx.oddspapi.fixtures_live(sport_id=sport_id, bookmakers=[exchange.value])
+    else:
+        data = await ctx.oddspapi.fixtures(sport_id=sport_id, tournament_id=tournament_id,
+                                           status_id=0 if status == "upcoming" else None,
+                                           bookmakers=[exchange.value])
     if raw:
         return data
     return [f for f in (parse_oddspapi_fixture(r) for r in as_list(data)) if f]
@@ -108,10 +98,7 @@ async def exchange_fixture_odds(exchange: Exchange = EXCHANGE_PATH, fixture_id: 
 
     Example: `GET /exchanges/polymarket/fixtures/id1000001761300517/odds`
     """
-    try:
-        return await ctx.oddspapi.fixture_odds(fixture_id, bookmakers=[exchange.value])
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    return await ctx.oddspapi.fixture_odds(fixture_id, bookmakers=[exchange.value])
 
 
 @router.get("/{exchange}/mapping", summary="Map OddsPapi fixtures to the exchange's own ids")
@@ -126,10 +113,7 @@ async def exchange_mapping(
 
     Example: `GET /exchanges/kalshi/mapping?fixture_ids=id1000001761300517`
     """
-    try:
-        return await ctx.oddspapi.fixtures_mapping(exchange.value, [f.strip() for f in fixture_ids.split(",")])
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    return await ctx.oddspapi.fixtures_mapping(exchange.value, [f.strip() for f in fixture_ids.split(",")])
 
 
 def _csv_list(value: str | None) -> list[str]:
@@ -179,8 +163,6 @@ async def build_master_contract_csv(
         raise HTTPException(409, detail=str(exc))
     except PermissionError:
         raise HTTPException(423, detail="MasterContract.csv is locked (open in Excel?). Close it and retry.")
-    except ProviderError as exc:
-        raise provider_http_error(exc)
 
 
 @router.get("/master-contract", summary="Download MasterContract.csv",

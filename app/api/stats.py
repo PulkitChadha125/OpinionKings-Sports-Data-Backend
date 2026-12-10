@@ -5,8 +5,7 @@ from enum import Enum
 
 from fastapi import APIRouter, Depends, Path, Query
 
-from app.api.deps import get_ctx, provider_http_error
-from app.providers.base import ProviderError
+from app.api.deps import get_ctx
 from app.state import AppState
 from app.api import tags
 
@@ -25,10 +24,7 @@ DAY = Query(None, description="YYYY-MM-DD, defaults to today", examples=["2026-1
 
 
 async def _call(coro):
-    try:
-        return await coro
-    except ProviderError as exc:
-        raise provider_http_error(exc)
+    return await coro
 
 
 @router.get("/soccer/competitions", summary="Soccer competitions available on your plan")

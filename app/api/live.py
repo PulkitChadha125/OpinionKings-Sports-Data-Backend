@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from app.api import tags
 from app.api.deps import get_ctx, get_ws_ctx
 from app.api.exchanges import Exchange
+from app.api.errors import ws_error_fields
 from app.providers.base import ProviderError
 from app.services import contracts as svc
 from app.services.contract_stream import UpstreamBusy
@@ -59,7 +60,7 @@ async def _send_history(send, ctx: AppState, fixture_id: str, exchange: str, odd
     try:
         hist = await svc.history(ctx.oddspapi, fixture_id, exchange, odds_ids, None, limit=limit, snap=snap)
     except (svc.ContractNotFound, ValueError, ProviderError) as exc:
-        await send({"type": "error", "fixtureId": fixture_id, "message": f"history failed: {exc}"})
+        await send({"type": "error", "fixtureId": fixture_id, "message": f"history failed: {exc}", **ws_error_fields(exc)})
         return
     total = 0
     for c in hist["contracts"]:
@@ -92,8 +93,8 @@ async def contract(websocket: WebSocket, fixture: str | None = None, exchange: s
     """
     await websocket.accept()
 
-    async def fail(message: str, code: int = 1008) -> None:
-        await websocket.send_json({"type": "error", "message": message})
+    async def fail(message: str, code: int = 1008, exc: Exception | None = None) -> None:
+        await websocket.send_json({"type": "error", "message": message, **ws_error_fields(exc)})
         await websocket.close(code=code)
 
     if exchange not in {e.value for e in Exchange}:
@@ -103,7 +104,7 @@ async def contract(websocket: WebSocket, fixture: str | None = None, exchange: s
         fixture_id = await svc.resolve_target(ctx.oddspapi, exchange, fixture, ids, tickers)
         svc.validate_odds_ids(ids, fixture_id, exchange)
     except (svc.ContractNotFound, ValueError, ProviderError) as exc:
-        return await fail(str(exc))
+        return await fail(str(exc), exc=exc)
 
     # Upstream first, then the REST snapshot: updates that happen while the snapshot is in flight are
     # already queued (OddsPapi's recommended order; every update is full latest state per contract).
@@ -120,7 +121,7 @@ async def contract(websocket: WebSocket, fixture: str | None = None, exchange: s
         try:
             snap = await svc.snapshot(ctx.oddspapi, fixture_id, exchange, ids, tickers)
         except (svc.ContractNotFound, ProviderError) as exc:
-            return await fail(f"snapshot failed: {exc}", code=1011)
+            return await fail(f"snapshot failed: {exc}", code=1011, exc=exc)
         await websocket.send_json({"type": "snapshot", **snap})
         selected = ({c["odds_id"] for c in snap["contracts"]} | set(ids)) if (ids or tickers) else None
         catalogue = await svc.catalogue_for(ctx.oddspapi, snap["fixture"]["sport_id"])
@@ -240,7 +241,7 @@ async def stream(websocket: WebSocket, exchange: str = "kalshi", tickers: str | 
             try:
                 groups.setdefault(await resolve(t), []).append(t)
             except (svc.ContractNotFound, ProviderError) as exc:
-                await send({"type": "error", "ticker": t, "message": str(exc)})
+                await send({"type": "error", "ticker": t, "message": str(exc), **ws_error_fields(exc)})
         if groups and not session.subs:
             mgr.receive_all(session, False)  # from now on only the subscribed tickers
         for fid, ts in groups.items():
@@ -253,7 +254,8 @@ async def stream(websocket: WebSocket, exchange: str = "kalshi", tickers: str | 
             except (svc.ContractNotFound, ProviderError) as exc:
                 if is_new:
                     mgr.unfollow(session, fid)
-                await send({"type": "error", "fixtureId": fid, "tickers": ts, "message": f"snapshot failed: {exc}"})
+                await send({"type": "error", "fixtureId": fid, "tickers": ts, "message": f"snapshot failed: {exc}",
+                             **ws_error_fields(exc)})
                 continue
             f = snap["fixture"]
             if is_new:

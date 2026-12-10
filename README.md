@@ -130,6 +130,25 @@ curl "http://localhost:8000/exchanges/kalshi/mapping?fixture_ids=FIXTURE_ID"
 curl "http://localhost:8000/vendors/oddspapi/fixtures/today?sportId=10"                    # sportId is required
 ```
 
+### Vendor errors (expired subscription, no access, ...)
+
+When OddsPapi (or SportsDataIO) answers with an error, our REST API returns **the same HTTP status and the same JSON
+body**, plus the header `X-Error-Source: oddspapi` (or `sportsdataio`). This covers `/exchanges/*`, `/contracts/*`,
+`/oddspapi/*`, `/vendors/*`, `/stats/*` and `/admin/*` (`app/api/errors.py`). Examples (real OddsPapi bodies, 2026-12-10):
+
+| Case | Status | Body |
+|---|---|---|
+| Subscription expired / wrong key | 401 | `{"error":401,"message":"invalid apiKey","code":"invalid_api_key"}` |
+| Plan does not include it | 403 | `{"code":"channel_not_allowed", ...}` |
+| Bad parameters | 422 | `{"error":422,"message":"Validation error","code":"validation_error","details":[...]}` |
+| OddsPapi does not answer (timeout, network) | 504 | `{"error":504,"message":"oddspapi did not respond: ...","code":"upstream_unreachable"}` |
+| OddsPapi answers with HTML / non-JSON | its status | `{"error":<status>,"message":"<text>","code":"upstream_error"}` |
+
+Frontend rule: no `X-Error-Source` header = our own error (`{"detail": ...}`, e.g. 404 fixture not found, or 503 when a
+vendor key is not set in `.env`); with the header = the vendor's error, shown as-is. WebSocket `{"type":"error"}`
+messages caused by a vendor error carry the same data in `source`, `status` and `upstream`. `/fixtures/*` reads our
+own database and never calls OddsPapi, so it keeps returning the last synced data after the subscription ends.
+
 ### One match / one contract: check it against Kalshi (`/contracts`, `/ws/contract`)
 
 Everything goes through our backend; the OddsPapi key stays on the server. `{fixture}` accepts either an
@@ -266,7 +285,7 @@ the background stream (needs `BACKGROUND_JOBS_ENABLED=true`).
 
 All 32 OddsPapi REST endpoints, one-to-one: `GET /oddspapi/<path>` = `https://v5.oddspapi.io/en/<path>`, with the
 same parameter names as https://docs.oddspapi.io (e.g. `fixtureId`, `sportId`, `oddsIds`). The response is passed
-through untouched. Vendor errors come back as `502` with OddsPapi's status and message in `detail`.
+through untouched, and so are vendor errors (see "Vendor errors" above).
 
 | Swagger section | Endpoints |
 |---|---|

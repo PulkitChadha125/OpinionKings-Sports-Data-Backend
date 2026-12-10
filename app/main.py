@@ -7,10 +7,12 @@ from fastapi import FastAPI
 from sqlalchemy import select
 
 from app.api import admin, contracts, docs_theme, exchanges, fixtures, health, live, oddspapi_catalog, stats, vendors
+from app.api.errors import provider_error_handler
 from app.api.tags import OPENAPI_TAGS
 from app.config import get_settings
 from app.db import create_tables, make_engine, make_session_factory
 from app.models import Fixture
+from app.providers.base import ProviderError
 from app.providers.oddspapi import OddsPapiClient
 from app.providers.sportsdataio import SportsDataIOClient
 from app.services import jobs
@@ -161,6 +163,8 @@ UEFA Champions League (competition 3) only, plus NBA/MLB/NHL.
 app = FastAPI(title="OpinionKings Sports Data Backend", version="0.1.0", description=DESCRIPTION, docs_url=None,
               openapi_tags=OPENAPI_TAGS, lifespan=lifespan)
 docs_theme.install(app)
+# vendor errors (expired key, no access, ...) go to the client with the vendor's own status + body
+app.add_exception_handler(ProviderError, provider_error_handler)
 app.include_router(exchanges.router)
 app.include_router(contracts.router)
 app.include_router(oddspapi_catalog.router)

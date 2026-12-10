@@ -541,8 +541,8 @@ curl "http://localhost:8000/openapi.json"
 
 Every OddsPapi REST endpoint, one-to-one: `GET http://localhost:8000/oddspapi/<path>` calls
 `https://v5.oddspapi.io/en/<path>` with the same parameters (names as in https://docs.oddspapi.io), adds the key,
-and returns the response untouched. Vendor errors come back as `502` with OddsPapi's own status and message in
-`detail`. Results of the test on 2026-12-07 are in the last column.
+and returns the response untouched. Vendor errors come back unchanged too: OddsPapi's own HTTP status and JSON body,
+plus the header `X-Error-Source: oddspapi` (see README, "Vendor errors"). Results of the test on 2026-12-07 are in the last column.
 
 | # | Endpoint | Main parameters | Tested |
 |---|---|---|---|
@@ -554,7 +554,7 @@ and returns the response untouched. Vendor errors come back as `502` with OddsPa
 | O6 | `/oddspapi/players` | `playerIds`, `participantId`, `sportId` | 200 |
 | O7 | `/oddspapi/venues` | `venueIds` (required) | 200 |
 | O8 | `/oddspapi/markets` | `marketIds`, `sportId`, `outcomeIds` | 200 |
-| O9 | `/oddspapi/periods` | – | 502 (OddsPapi 404) |
+| O9 | `/oddspapi/periods` | – | 404 (from OddsPapi) |
 | O10 | `/oddspapi/currencies` | `currency` | 200 |
 | O11 | `/oddspapi/fixtures` | `fixtureIds`, `sportId`, `tournamentId`, `bookmakers`, `startTimeFrom`, `startTimeTo` | 200 |
 | O12 | `/oddspapi/fixtures/today` | `sportId` or `tournamentId`, `bookmakers` | 200 |
@@ -562,18 +562,18 @@ and returns the response untouched. Vendor errors come back as `502` with OddsPa
 | O14 | `/oddspapi/fixtures/mapping` | `bookmaker`, `fixtureIds` or `bookmakerFixtureIds` | 200 |
 | O15 | `/oddspapi/fixtures/odds` | `fixtureId` (required), `bookmakers`, `since`, `marketActive`, `mainLine` | 200 |
 | O16 | `/oddspapi/fixtures/odds/main` | `tournamentId` or `fixtureIds` (max 100), `bookmakers`, `since` | 200 |
-| O17 | `/oddspapi/fixtures/odds/parlay` | `oddsIds` (required) | 502 (OddsPapi 403, not on trial) |
-| O18 | `/oddspapi/fixtures/odds/sgp` | `oddsIds` (required) | 502 (OddsPapi 403, not on trial) |
+| O17 | `/oddspapi/fixtures/odds/parlay` | `oddsIds` (required) | 403 (from OddsPapi, not on trial) |
+| O18 | `/oddspapi/fixtures/odds/sgp` | `oddsIds` (required) | 403 (from OddsPapi, not on trial) |
 | O19 | `/oddspapi/fixtures/odds/historical` | `fixtureId` (required), `bookmaker` or `oddsIds` | 200 (2.8 MB for one contract) |
 | O20 | `/oddspapi/fixtures/odds/clv` | `fixtureId` (required), `bookmakers`, `oddsIds` | 200 |
-| O21 | `/oddspapi/fixtures/settlement` | `fixtureId` (required), `outcomeId`, `playerId` | 502 (OddsPapi 502) |
+| O21 | `/oddspapi/fixtures/settlement` | `fixtureId` (required), `outcomeId`, `playerId` | 502 (from OddsPapi) |
 | O22 | `/oddspapi/futures` | `futureIds`, `sportId`, `tournamentId`, `startTimeFrom`, `startTimeTo` | 200 |
 | O23 | `/oddspapi/futures/live` | `sportId`, `tournamentId`, `bookmakers` | 200 |
-| O24 | `/oddspapi/futures/odds` | `futureId` (required), `bookmakers`, `since`, `mainLines`, `includeFuture` | 502 (OddsPapi 403, not on trial) |
-| O25 | `/oddspapi/futures/odds/clv` | `futureId` (required), `bookmakers`, `oddsIds` | 502 (OddsPapi 403, not on trial) |
-| O26 | `/oddspapi/futures/odds/historical` | `futureId` (required), `bookmakers` or `oddsIds` | 502 (OddsPapi 403, not on trial) |
+| O24 | `/oddspapi/futures/odds` | `futureId` (required), `bookmakers`, `since`, `mainLines`, `includeFuture` | 403 (from OddsPapi, not on trial) |
+| O25 | `/oddspapi/futures/odds/clv` | `futureId` (required), `bookmakers`, `oddsIds` | 403 (from OddsPapi, not on trial) |
+| O26 | `/oddspapi/futures/odds/historical` | `futureId` (required), `bookmakers` or `oddsIds` | 403 (from OddsPapi, not on trial) |
 | O27 | `/oddspapi/futures/mapping` | `bookmaker` (required), `futureIds` or `bookmakerFutureIds` | 200 |
-| O28 | `/oddspapi/futures/settlement` | `futureId` (required) | 502 (OddsPapi 422, "not yet serving results") |
+| O28 | `/oddspapi/futures/settlement` | `futureId` (required) | 422 (from OddsPapi, "not yet serving results") |
 | O29 | `/oddspapi/media/bookmakers/{slug}` | – | 307 redirect to the logo |
 | O30 | `/oddspapi/media/categories/{category}` | – | 307 redirect to the icon |
 | O31 | `/oddspapi/media/tournaments/{tournamentId}` | – | 307 redirect to the image |

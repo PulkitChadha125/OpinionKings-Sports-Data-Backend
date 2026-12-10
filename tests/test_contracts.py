@@ -147,7 +147,7 @@ def test_catalog_media_redirect_and_vendor_error(respx_mock, app_client):
     assert r.status_code == 307 and r.headers["location"] == "https://cdn.example/p.webp"
     respx_mock.get(f"{BASE}/futures/odds").mock(return_value=httpx.Response(403, json={"code": "channel_not_allowed"}))
     r = app_client.get("/oddspapi/futures/odds", params={"futureId": "id1"})
-    assert r.status_code == 502 and r.json()["detail"]["status"] == 403
+    assert r.status_code == 403 and r.json() == {"code": "channel_not_allowed"}
 
 
 # --- /ws/contract -------------------------------------------------------------------------

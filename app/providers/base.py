@@ -8,12 +8,16 @@ from app.services.latency import LatencyTracker
 
 
 class ProviderError(Exception):
-    def __init__(self, provider: str, status: int | None, message: str, url: str = ""):
+    """A vendor call failed. `status` is the vendor's HTTP status (None = no response at all) and `body` its
+    error body parsed as JSON (None if it was not JSON). Our API forwards both unchanged (app/api/errors.py)."""
+
+    def __init__(self, provider: str, status: int | None, message: str, url: str = "", body: Any = None):
         super().__init__(f"[{provider}] {status}: {message} ({url})")
         self.provider = provider
         self.status = status
         self.message = message
         self.url = url
+        self.body = body
 
 
 class MissingCredentials(ProviderError):
@@ -60,7 +64,11 @@ class BaseHTTPProvider:
                 continue
             if resp.status_code >= 400:
                 self.tracker.record(self.name, kind, None, ok=False)
-                raise ProviderError(self.name, resp.status_code, resp.text[:500], str(resp.request.url))
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = None
+                raise ProviderError(self.name, resp.status_code, resp.text[:500], str(resp.request.url), body)
 
             self.tracker.record(self.name, kind, elapsed_ms)
             if resp.is_redirect:  # e.g. OddsPapi media endpoints answer 302 -> image URL

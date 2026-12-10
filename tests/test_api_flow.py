@@ -56,8 +56,8 @@ def test_sync_and_activate(respx_mock, app_client):
 def test_vendor_error_is_reported(respx_mock, app_client):
     respx_mock.get(f"{BASE}/sports").mock(return_value=httpx.Response(401, json={"code": "invalid_api_key"}))
     r = app_client.get("/vendors/oddspapi/sports")
-    assert r.status_code == 502
-    assert r.json()["detail"]["status"] == 401
+    assert r.status_code == 401
+    assert r.json() == {"code": "invalid_api_key"}
 
 
 def test_health_and_live_ws(app_client):
